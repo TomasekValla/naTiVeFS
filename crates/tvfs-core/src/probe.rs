@@ -44,6 +44,10 @@ pub struct ProbeView {
 /// Build the page from the response body of `/api/probe`.
 pub fn parse(body: &str) -> Option<ProbeView> {
     let data: Value = serde_json::from_str(body).ok()?;
+    if let Some(t) = data.get("text").filter(|t| t.is_object()) {
+        let raw = member_text(body, "raw").map(pretty_json).unwrap_or_else(|| "undefined".into());
+        return Some(ProbeView { format: Some(text_stats(t, data.get("format"))), streams: Vec::new(), raw });
+    }
     let format = data.get("format").filter(|f| f.is_object()).map(|f| {
         vec![
             stat("Format", f.get("format_long_name").and_then(js_str).or_else(|| f.get("format_name").and_then(js_str)), true),
@@ -61,6 +65,28 @@ pub fn parse(body: &str) -> Option<ProbeView> {
         .unwrap_or_default();
     let raw = member_text(body, "raw").map(pretty_json).unwrap_or_else(|| "undefined".into());
     Some(ProbeView { format, streams, raw })
+}
+
+/// A text or Markdown file: the server sends counts instead of ffprobe output (same rows as the web).
+fn text_stats(t: &Value, f: Option<&Value>) -> Vec<Stat> {
+    let num = |k: &str| t.get(k).and_then(Value::as_u64).map(crate::fmt::thousands);
+    let text = |k: &str| t.get(k).and_then(js_str);
+    let mut v = vec![
+        stat("Format", f.and_then(|f| f.get("format_long_name")).and_then(js_str).or_else(|| text("kind")), true),
+        stat("Words", num("words"), true),
+        stat("Lines", num("lines"), true),
+        stat("Characters", num("characters"), false),
+        stat("Without spaces", num("charactersNoSpaces"), false),
+        stat("Reading time", t.get("readingMinutes").and_then(Value::as_u64).filter(|m| *m > 0).map(|m| format!("about {m} min")), false),
+        stat("Encoding", text("encoding"), false),
+        stat("Line endings", text("lineEndings"), false),
+    ];
+    if t.get("headings").is_some_and(|h| !h.is_null()) {
+        v.push(stat("Headings", num("headings"), false));
+    }
+    v.push(stat("File Size", Some(fmt_bytes(t.get("size"))), false));
+    v.push(stat("Filename", f.and_then(|f| f.get("filename")).and_then(js_str).map(|n| url_file_name(&n)), false));
+    v
 }
 
 fn stream_view(s: &Value) -> StreamView {
@@ -380,6 +406,18 @@ pub fn pretty_json(json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_files_show_counts() {
+        let body = r#"{"format":{"filename":"notes.md","format_name":"Markdown","format_long_name":"Markdown document","size":48231,"nb_streams":0},"streams":[],"text":{"kind":"Markdown","encoding":"UTF-8","lineEndings":"LF","lines":412,"words":6234,"characters":41870,"charactersNoSpaces":35211,"readingMinutes":31,"headings":24,"size":48231},"raw":{"text":{}}}"#;
+        let v = parse(body).unwrap();
+        let f: Vec<(&str, String)> = v.format.unwrap().into_iter().map(|s| (s.label, s.value)).collect();
+        assert_eq!(f[0], ("Format", "Markdown document".into()));
+        assert_eq!(f[1], ("Words", "6,234".into()));
+        assert_eq!(f[5], ("Reading time", "about 31 min".into()));
+        assert!(f.iter().any(|(l, v)| *l == "Headings" && v == "24"));
+        assert!(v.streams.is_empty());
+    }
     use serde_json::json;
 
     fn v(x: Value) -> Option<Value> {
