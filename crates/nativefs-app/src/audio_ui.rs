@@ -179,7 +179,7 @@ pub fn open_local(shared: &Arc<Shared>, path: PathBuf) {
 fn open_source(shared: &Arc<Shared>, source: Source) {
     let key = source.key();
     if let Some(s) = PLAYERS.with(|l| l.borrow().iter().find(|s| s.borrow().source.key() == key).cloned()) {
-        windows::raise(s.borrow().window.window());
+        windows::raise(&s.borrow().window);
         return;
     }
     let Ok(w) = AudioWindow::new() else { return };
@@ -309,7 +309,7 @@ fn open_source(shared: &Arc<Shared>, source: Source) {
     }
     windows::place(w.window());
     let _ = w.show();
-    windows::raise(w.window());
+    windows::raise(&w);
     // media keys and the system media overlay (needs the native window, so after show)
     {
         let weak = w.as_weak();

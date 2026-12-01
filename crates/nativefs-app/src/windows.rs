@@ -400,20 +400,46 @@ pub fn place(window: &slint::Window) {
 
 /// Bring a window to the front: new viewers, the same file opened again, the main window.
 /// - Windows only allows it when this process is in the foreground or the process that handed the link / file
-///   over passed on its foreground right (`nativefs_ipc::allow_foreground_for`); otherwise the system refuses.
+///   over passed on its foreground right (nativefs_ipc::allow_foreground_for); otherwise the system refuses.
 /// - Wayland compositors ignore it without an activation token; X11 window managers and macOS usually allow it.
+/// - A window shown a moment ago may not exist yet (Slint creates it on a later turn of the event loop): then, and
+///   when the focus did not arrive at once, it is tried again a few times (measured: a new reader window did not
+///   exist yet when it was raised, so it stayed behind the window the user was in).
 ///
-/// When the window did not get the focus, it asks for attention instead (taskbar flash / dock bounce / urgency hint).
-pub fn raise(window: &slint::Window) {
-    // debug builds: `NATIVEFS_NO_FOCUS=1` never takes the keyboard focus (test windows beside someone working)
+/// When the window did not get the focus in the end, it asks for attention instead (taskbar flash / dock bounce /
+/// urgency hint).
+pub fn raise<C: slint::ComponentHandle + 'static>(c: &C) {
+    // debug builds: NATIVEFS_NO_FOCUS=1 never takes the keyboard focus (test windows beside someone working)
     if crate::debug::flag("NATIVEFS_NO_FOCUS") {
         return;
     }
-    window.set_minimized(false);
+    c.window().set_minimized(false);
+    if try_focus(c.window()) != Some(true) {
+        raise_again(c.as_weak(), 0);
+    }
+}
+
+/// Some(true): has the focus; Some(false): exists without it; None: not created yet.
+fn try_focus(window: &slint::Window) -> Option<bool> {
     window.with_winit_window(|w| {
-        w.focus_window();
         if !w.has_focus() {
-            w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+            w.focus_window();
+        }
+        w.has_focus()
+    })
+}
+
+fn raise_again<C: slint::ComponentHandle + 'static>(weak: slint::Weak<C>, n: usize) {
+    const DELAYS_MS: [u64; 4] = [16, 50, 120, 250];
+    slint::Timer::single_shot(Duration::from_millis(DELAYS_MS[n]), move || {
+        let Some(c) = weak.upgrade() else { return };
+        match try_focus(c.window()) {
+            Some(true) => {}
+            _ if n + 1 < DELAYS_MS.len() => raise_again(weak, n + 1),
+            Some(false) => {
+                c.window().with_winit_window(|w| w.request_user_attention(Some(winit::window::UserAttentionType::Informational)));
+            }
+            None => {}
         }
     });
 }

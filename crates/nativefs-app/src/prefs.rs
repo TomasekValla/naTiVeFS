@@ -12,11 +12,23 @@ pub struct AppPrefs {
     pub voice_auto: bool,
     /// Settings > Appearance > Layout: Compact (less space around and between the cards).
     pub compact: bool,
+    /// Where the main window was last (restored when it is first shown, if it still fits on a screen).
+    pub window: Option<WindowGeom>,
+}
+
+/// The main window's outer position and inner size in physical pixels; when maximized, the size from before stays.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+pub struct WindowGeom {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub maximized: bool,
 }
 
 impl Default for AppPrefs {
     fn default() -> Self {
-        Self { voice_level: 1.0, voice_auto: false, compact: false }
+        Self { voice_level: 1.0, voice_auto: false, compact: false, window: None }
     }
 }
 

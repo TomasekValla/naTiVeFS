@@ -321,7 +321,7 @@ fn refresh_viewer_zooms(shared: &Shared) {
 fn show_main(shared: &Arc<Shared>) {
     if let Some(ui) = MAIN_UI.with(|m| m.borrow().as_ref().and_then(|w| w.upgrade())) {
         show_window(&ui, shared);
-        windows::raise(ui.window());
+        windows::raise(&ui);
     }
 }
 
@@ -753,6 +753,92 @@ fn handle_ipc(ui: &MainWindow, shared: &Arc<Shared>, msg: Message) {
     }
 }
 
+/// The main window opens where it was last time: size and position from app-prefs.json, but only when that place
+/// still overlaps a connected screen by a good part (a monitor that was unplugged would hide the window). Debug
+/// test switches (NATIVEFS_WINDOW_POS / _SIZE) win.
+fn restore_geometry(ui: &MainWindow) {
+    if crate::debug::var("NATIVEFS_WINDOW_POS").is_some() || crate::debug::var("NATIVEFS_WINDOW_SIZE").is_some() {
+        return;
+    }
+    let Some(g) = prefs::load().window else { return };
+    if g.w < 200 || g.h < 200 {
+        return;
+    }
+    let placed = geometry_on_screen(&g);
+    // the size alone where the place cannot be checked (Linux); nothing when the old place is off every screen
+    if placed || cfg!(not(any(windows, target_os = "macos"))) {
+        ui.window().set_size(slint::PhysicalSize::new(g.w, g.h));
+    }
+    if placed {
+        ui.window().set_position(slint::PhysicalPosition::new(g.x, g.y));
+    }
+}
+
+fn restore_maximized(ui: &MainWindow) {
+    if crate::debug::var("NATIVEFS_WINDOW_POS").is_some() || crate::debug::var("NATIVEFS_WINDOW_SIZE").is_some() {
+        return;
+    }
+    if prefs::load().window.is_some_and(|g| g.maximized && (geometry_on_screen(&g) || cfg!(not(any(windows, target_os = "macos"))))) {
+        ui.window().with_winit_window(|w| w.set_maximized(true));
+    }
+}
+
+/// Whether a saved place still lies on a screen: at least 120 x 40 px of the window's top (title bar side) on one
+/// monitor's work area. Asked from the system directly (Win32), because the window does not exist yet before it is
+/// first shown. macOS moves a window that is off every screen back by itself; other systems (Wayland ignores
+/// positions, X11 would leave it off screen) restore only the size.
+#[cfg(windows)]
+fn geometry_on_screen(g: &prefs::WindowGeom) -> bool {
+    use ::windows::Win32::Foundation::RECT;
+    use ::windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONULL};
+    let top = RECT { left: g.x, top: g.y, right: g.x + g.w as i32, bottom: g.y + 80 };
+    // SAFETY: plain Win32 calls with valid pointers to local structs
+    let m = unsafe { MonitorFromRect(&top, MONITOR_DEFAULTTONULL) };
+    if m.is_invalid() {
+        return false;
+    }
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !unsafe { GetMonitorInfoW(m, &mut mi) }.as_bool() {
+        return false;
+    }
+    let w = mi.rcWork;
+    top.right.min(w.right) - top.left.max(w.left) >= 120 && top.bottom.min(w.bottom) - top.top.max(w.top) >= 40
+}
+
+#[cfg(target_os = "macos")]
+fn geometry_on_screen(_g: &prefs::WindowGeom) -> bool {
+    true
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn geometry_on_screen(_g: &prefs::WindowGeom) -> bool {
+    false
+}
+
+/// Remember the main window's place (when it is closed to the tray and when the app quits). A minimized window has
+/// no useful place; a maximized one keeps the size it had before.
+fn save_geometry(ui: &MainWindow) {
+    let Some(Some((pos, maximized))) = ui.window().with_winit_window(|w| {
+        if w.is_minimized() == Some(true) || !w.is_visible().unwrap_or(true) {
+            return None;
+        }
+        Some((w.outer_position().ok()?, w.is_maximized()))
+    }) else {
+        return;
+    };
+    let size = ui.window().size();
+    if size.width < 200 || size.height < 200 {
+        return;
+    }
+    prefs::update(|p| {
+        let old = p.window;
+        p.window = Some(match (maximized, old) {
+            (true, Some(o)) => prefs::WindowGeom { maximized: true, ..o },
+            _ => prefs::WindowGeom { x: pos.x, y: pos.y, w: size.width, h: size.height, maximized },
+        });
+    });
+}
+
 fn show_window(ui: &MainWindow, shared: &Arc<Shared>) {
     let first = !shared.main_shown.swap(true, Ordering::Relaxed) && !ui.window().is_visible();
     if first {
@@ -766,9 +852,13 @@ fn show_window(ui: &MainWindow, shared: &Arc<Shared>) {
         }) {
             ui.window().set_size(slint::LogicalSize::new(w, h));
         }
+        restore_geometry(ui);
     }
     let _ = ui.show();
-    windows::raise(ui.window());
+    if first {
+        restore_maximized(ui);
+    }
+    windows::raise(ui);
     apply_zoom(ui, shared);
     if first {
         update_refresh_hz(ui);
@@ -2698,7 +2788,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let shared = shared.clone();
+        let weak = ui.as_weak();
         ui.window().on_close_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                save_geometry(&ui);
+            }
             shared.window_visible.store(false, Ordering::Relaxed);
             shared.main_shown.store(false, Ordering::Relaxed);
             let keep_running = shared.config.lock().unwrap().close_to_tray && shared.tray_ok.load(Ordering::Relaxed);
@@ -2954,6 +3048,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     slint::run_event_loop_until_quit()?;
+    save_geometry(&ui);
     voice::shutdown();
     rt.shutdown_background();
     Ok(())

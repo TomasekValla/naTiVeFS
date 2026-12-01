@@ -160,7 +160,7 @@ fn styled(markup: &str, fallback: &str) -> StyledText {
 pub fn open(shared: &Arc<Shared>, content: Content) {
     let existing = READERS.with(|r| r.borrow().iter().find(|x| x.borrow().content.url == content.url).cloned());
     if let Some(r) = existing {
-        windows::raise(r.borrow().window.window());
+        windows::raise(&r.borrow().window);
         return;
     }
     let Ok(window) = ReaderWindow::new() else { return };
@@ -198,7 +198,7 @@ pub fn open(shared: &Arc<Shared>, content: Content) {
     READERS.with(|r| r.borrow_mut().push(reader.clone()));
     windows::place(window.window());
     let _ = window.show();
-    windows::raise(window.window());
+    windows::raise(&window);
     let zoom = reader.borrow().zoom;
     let w2 = window.as_weak();
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {

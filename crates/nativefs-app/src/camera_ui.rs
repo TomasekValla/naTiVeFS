@@ -46,7 +46,7 @@ pub fn open(shared: &Arc<Shared>, main: &MainWindow, video: bool) {
     if let Some(c) = CAMERA.with(|c| c.borrow().clone()) {
         let same = c.borrow().video == video;
         if same {
-            windows::raise(c.borrow().window.window());
+            windows::raise(&c.borrow().window);
             return;
         }
         // the other mode: close the open one first
@@ -78,7 +78,7 @@ pub fn open(shared: &Arc<Shared>, main: &MainWindow, video: bool) {
     windows::attach(window.window(), windows::Hooks::new());
     windows::place(window.window());
     let _ = window.show();
-    windows::raise(window.window());
+    windows::raise(&window);
 
     // device lists take a moment (Media Foundation / ffmpeg): off the UI thread
     let (cfg_cam, cfg_mic) = {

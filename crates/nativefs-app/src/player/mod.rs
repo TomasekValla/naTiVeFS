@@ -177,7 +177,7 @@ fn fmt_bitrate(bps: f64) -> String {
 pub fn open(shared: &Arc<Shared>, content: Content) {
     let existing = PLAYERS.with(|l| l.borrow().iter().find(|p| p.borrow().content.url == content.url).cloned());
     if let Some(p) = existing {
-        windows::raise(p.borrow().window.window());
+        windows::raise(&p.borrow().window);
         return;
     }
     if let Err(e) = mpv::available() {
@@ -470,7 +470,7 @@ pub fn open(shared: &Arc<Shared>, content: Content) {
     wire(shared, &player);
     windows::place(window.window());
     let _ = window.show();
-    windows::raise(window.window());
+    windows::raise(&window);
     // the controls start visible: subtitles start above them
     sub_margin(&player.borrow(), true);
     activity(&player);

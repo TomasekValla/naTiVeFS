@@ -207,7 +207,7 @@ fn find(w: &VoicePlayerWindow) -> Option<Rc<RefCell<State>>> {
 pub fn open(shared: &Arc<Shared>, source: Source) {
     let key = source.key();
     if let Some(s) = VOICES.with(|l| l.borrow().iter().find(|s| s.borrow().source.key() == key).cloned()) {
-        windows::raise(s.borrow().window.window());
+        windows::raise(&s.borrow().window);
         return;
     }
     let Ok(w) = VoicePlayerWindow::new() else { return };
@@ -266,7 +266,7 @@ pub fn open(shared: &Arc<Shared>, source: Source) {
     }
     windows::place(w.window());
     let _ = w.show();
-    windows::raise(w.window());
+    windows::raise(&w);
     load(&state, shared);
 }
 

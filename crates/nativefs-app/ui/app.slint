@@ -470,8 +470,10 @@ export component MainWindow inherits Window {
     in-out property <int> auto-copy: 2;
     in-out property <bool> prefer-tool: true;
     in-out property <bool> image-styled: false;
-    // Create mode: the capture menu inside the drop zone
+    // Create mode: the capture menu inside the drop zone (closes when another mode is picked; a voice recording
+    // in progress stays)
     in-out property <bool> capture-menu;
+    changed mode => { if (root.mode != 2) { root.capture-menu = false; } }
     // voice recorder in the drop zone: 0 closed, 1 asking for the microphone, 2 ready, 3 recording, 4 review,
     // 5 encoding
     in property <int> voice-state;

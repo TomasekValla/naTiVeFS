@@ -114,7 +114,7 @@ fn schedule(v: &Rc<RefCell<Viewer>>) {
 pub fn open(shared: &Arc<Shared>, content: Content) {
     let existing = VIEWERS.with(|l| l.borrow().iter().find(|x| x.borrow().content.url == content.url).cloned());
     if let Some(v) = existing {
-        windows::raise(v.borrow().window.window());
+        windows::raise(&v.borrow().window);
         return;
     }
     let Ok(w) = ImageWindow::new() else { return };
@@ -197,7 +197,7 @@ pub fn open(shared: &Arc<Shared>, content: Content) {
     }
     windows::place(w.window());
     let _ = w.show();
-    windows::raise(w.window());
+    windows::raise(&w);
     let _ = w.window().with_winit_window(|_| ());
 
     let (s2, weak, url) = (shared.clone(), w.as_weak(), content.url.clone());
