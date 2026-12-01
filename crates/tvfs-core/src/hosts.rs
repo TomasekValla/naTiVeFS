@@ -70,6 +70,10 @@ pub struct HostsInfo {
 }
 
 fn cache_file() -> Option<PathBuf> {
+    // tests never read or write the user's real cache (it changed what the host tests saw)
+    if cfg!(test) {
+        return None;
+    }
     crate::config::Config::data_dir().ok().map(|d| d.join("hosts.json"))
 }
 
