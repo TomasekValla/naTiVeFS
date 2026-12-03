@@ -528,6 +528,7 @@ export component MainWindow inherits Window {
     callback queue-anon(int);
     // an audio file in the list: upload it as a voice note (true) or as a normal audio file
     callback queue-voice(int, bool);
+    callback queue-ai(int, int);
     // how many rows of the list are two-line audio rows (their height differs)
     in property <int> queue-audio-rows;
     callback queue-remove(int);
@@ -1464,6 +1465,7 @@ export component MainWindow inherits Window {
                                                 narrow: root.width < 420px;
                                                 anon-clicked => { root.editing-index = -1; root.queue-anon(i); }
                                                 voice-picked(on) => { root.queue-voice(i, on); }
+                                                ai-picked(level) => { root.queue-ai(i, level); }
                                                 remove-clicked => { root.editing-index = -1; root.queue-remove(i); }
                                             }
                                         }

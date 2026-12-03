@@ -46,6 +46,9 @@ export struct QueueRow {
     voice: bool,
     // a recording of the voice recorder: always a voice note
     recorded: bool,
+    // a .txt / .md file: a second line "Written with AI" No / Partly / Fully (ai: 0 / 1 / 2)
+    text: bool,
+    ai: int,
 }
 
 // Per-file progress row of a multi-file upload (`.per-file-row`).
@@ -1126,7 +1129,8 @@ export component QueueFileRow inherits Rectangle {
     callback anon-clicked();
     callback remove-clicked();
     callback voice-picked(bool);
-    height: root.entry.audio ? QueueMetrics.two-line : QueueMetrics.row;
+    callback ai-picked(int);
+    height: root.entry.audio || root.entry.text ? QueueMetrics.two-line : QueueMetrics.row;
     border-radius: 13px;
     background: Palette.glass;
     border-width: root.entry.anon ? 0px : 1px;
@@ -1137,7 +1141,7 @@ export component QueueFileRow inherits Rectangle {
         clip: true;
         DashedOutline { width: root.width; height: root.height; }
     }
-    if root.entry.audio : HorizontalLayout {
+    if root.entry.audio || root.entry.text : HorizontalLayout {
         x: 0px;
         y: 1px + 9px + 21px + 5px;
         height: root.height - self.y - 1px;
@@ -1147,21 +1151,21 @@ export component QueueFileRow inherits Rectangle {
         spacing: 8px;
         alignment: start;
         Text {
-            text: "UPLOAD AS";
+            text: root.entry.text ? "WRITTEN WITH AI" : "UPLOAD AS";
             font-size: 10.88px;
             font-weight: 700;
             letter-spacing: 0.435px;
             color: Palette.dim;
             vertical-alignment: center;
         }
-        if root.entry.recorded : Text {
+        if root.entry.audio && root.entry.recorded : Text {
             text: "Voice note (recorded here)";
             font-size: 11.2px;
             font-weight: 700;
             color: Palette.good;
             vertical-alignment: center;
         }
-        if !root.entry.recorded : VerticalLayout {
+        if root.entry.text || !root.entry.recorded : VerticalLayout {
             alignment: center;
             Rectangle {
                 height: 21.5px;
@@ -1174,15 +1178,23 @@ export component QueueFileRow inherits Rectangle {
                     x: 1px;
                     y: 1px;
                     height: parent.height - 2px;
-                    KindBtn { label: "Audio"; on: !root.entry.voice; enabled: !root.locked; clicked => { root.voice-picked(false); } }
-                    KindBtn { label: "Voice note"; on: root.entry.voice; enabled: !root.locked; clicked => { root.voice-picked(true); } }
+                    // Slint 1.16: an `if` directly in a layout gets a wrong position, so each choice set is its own layout
+                    if root.entry.audio : HorizontalLayout {
+                        KindBtn { label: "Audio"; on: !root.entry.voice; enabled: !root.locked; clicked => { root.voice-picked(false); } }
+                        KindBtn { label: "Voice note"; on: root.entry.voice; enabled: !root.locked; clicked => { root.voice-picked(true); } }
+                    }
+                    if root.entry.text : HorizontalLayout {
+                        KindBtn { label: "No"; on: root.entry.ai == 0; enabled: !root.locked; clicked => { root.ai-picked(0); } }
+                        KindBtn { label: "Partly"; on: root.entry.ai == 1; enabled: !root.locked; clicked => { root.ai-picked(1); } }
+                        KindBtn { label: "Fully"; on: root.entry.ai == 2; enabled: !root.locked; clicked => { root.ai-picked(2); } }
+                    }
                 }
             }
         }
     }
     HorizontalLayout {
         y: 0px;
-        height: QueueMetrics.row - (root.entry.audio ? 4px : 0px);
+        height: QueueMetrics.row - (root.entry.audio || root.entry.text ? 4px : 0px);
         padding-left: 12px;
         padding-right: 12px;
         spacing: 8px;

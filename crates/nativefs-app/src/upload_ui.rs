@@ -141,11 +141,18 @@ pub fn push_queue(ui: &MainWindow) {
                     audio: recorded || is_audio(f),
                     voice: f.voice_note,
                     recorded,
+                    text: is_text(f),
+                    ai: match f.ai {
+                        None => 0,
+                        Some(AiLevel::Partly) => 1,
+                        Some(AiLevel::Fully) => 2,
+                    },
                 }
             })
             .collect();
         let total: u64 = s.queue.iter().map(|f| f.size).sum();
-        ui.set_queue_audio_rows(rows.iter().filter(|r| r.audio).count() as i32);
+        // rows with a second line (audio: Upload as, text: Written with AI)
+        ui.set_queue_audio_rows(rows.iter().filter(|r| r.audio || r.text).count() as i32);
         ui.set_queue(ModelRc::new(VecModel::from(rows)));
         ui.set_queue_total(format!("Total: {}", fmt_bytes(total)).into());
     });
@@ -217,6 +224,21 @@ pub fn queue_voice(ui: &MainWindow, i: usize, on: bool) {
         }
     });
     push_queue(ui);
+}
+
+/// "Written with AI" of one .txt / .md file of the list (0 = no, 1 = partly, 2 = fully).
+pub fn queue_ai(ui: &MainWindow, i: usize, level: i32) {
+    with_state(|s| {
+        if let Some(f) = s.queue.get_mut(i).filter(|f| is_text(f) && s.run.is_none()) {
+            f.ai = AiLevel::from_index(level);
+        }
+    });
+    push_queue(ui);
+}
+
+/// A text file the server makes a reader page for (`.txt`, `.md`, `.markdown`).
+fn is_text(f: &UploadFile) -> bool {
+    matches!(f.ext.to_ascii_lowercase().as_str(), ".txt" | ".md" | ".markdown")
 }
 
 pub fn queue_rename(ui: &MainWindow, i: usize, text: &str) {

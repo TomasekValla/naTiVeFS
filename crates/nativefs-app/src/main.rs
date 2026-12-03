@@ -2403,6 +2403,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let weak = weak.clone();
+        ui.on_queue_ai({
+            let weak = weak.clone();
+            move |i, level| {
+                if let Some(ui) = weak.upgrade() {
+                    upload_ui::queue_ai(&ui, i.max(0) as usize, level);
+                }
+            }
+        });
         ui.on_queue_voice(move |i, on| {
             if let Some(ui) = weak.upgrade() {
                 upload_ui::queue_voice(&ui, i.max(0) as usize, on);
