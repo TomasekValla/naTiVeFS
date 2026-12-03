@@ -1117,6 +1117,42 @@ export global QueueMetrics {
 
 // `.file-row`: [EXT] name, rename, anonymize, size, remove; audio files get a second line
 // "UPLOAD AS  [Audio | Voice note]" (`.file-entry.two-line` / `.file-row-sub`)
+// A one-line name that, when longer than its box, scrolls to its end and back while `active` (the web's marquee on
+// file names: hold, slide, hold, slide back; 6-16 s per cycle). Only while active, e.g. on hover: an animation that
+// always runs would keep the idle window redrawing.
+export component MarqueeText inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 12px;
+    in property <int> font-weight: 600;
+    in property <brush> text-color: Palette.text;
+    in property <bool> active;
+    // left padding of the text inside the box
+    in property <length> inset: 0px;
+    clip: true;
+    property <length> over: max(0px, measure.preferred-width - (root.width - root.inset));
+    property <bool> run: root.active && root.over > 1px;
+    property <duration> start;
+    property <float> period: clamp(root.over / 1px / 22, 6, 16) * 1000;
+    // animation-tick() is only read while running, so nothing redraws otherwise
+    property <float> p: root.run ? mod((animation-tick() - root.start) / 1ms, root.period) / root.period : 0;
+    property <float> a: clamp((root.p - 0.12) / 0.38, 0, 1);
+    property <float> b: clamp((root.p - 0.62) / 0.38, 0, 1);
+    property <float> shift: root.p < 0.5 ? root.a * root.a * (3 - 2 * root.a) : 1 - root.b * root.b * (3 - 2 * root.b);
+    measure := Text { visible: false; text: root.text; font-size: root.font-size; font-weight: root.font-weight; }
+    // each hover starts the cycle at its beginning (an `if` element's init: `changed` is unreliable in `for` rows)
+    if root.run : Rectangle { width: 0px; height: 0px; init => { root.start = animation-tick(); } }
+    Text {
+        x: root.inset - (root.run ? root.over * root.shift : 0px);
+        width: root.run ? measure.preferred-width : root.width - root.inset;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.text-color;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 export component QueueFileRow inherits Rectangle {
     in property <QueueRow> entry;
     in property <bool> editing;
@@ -1227,15 +1263,12 @@ export component QueueFileRow inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 20px;
             clip: true;
-            if !root.editing : Text {
-                x: 14px;
-                width: parent.width - 14px;
+            name-hover := TouchArea { }
+            if !root.editing : MarqueeText {
+                inset: 14px;
                 text: root.entry.base;
                 font-size: 12.48px;
-                font-weight: 600;
-                color: Palette.text;
-                vertical-alignment: center;
-                overflow: elide;
+                active: name-hover.has-hover;
             }
             if root.editing : Rectangle {
                 height: 21px;
@@ -1435,15 +1468,11 @@ export component BatchFileRow inherits Rectangle {
         spacing: 8px;
         Rectangle {
             horizontal-stretch: 1;
-            Text {
-                x: 10px;
-                width: parent.width - 10px;
+            MarqueeText {
+                inset: 10px;
                 text: root.entry.name;
                 font-size: 11.52px;
-                font-weight: 600;
-                color: Palette.text;
-                vertical-alignment: center;
-                overflow: elide;
+                active: rowta.has-hover;
             }
         }
         for spec[i] in [

@@ -1874,12 +1874,41 @@ fn apply_demo(ui: &MainWindow) {
         Some("check") => ui.set_page(2),
         _ => {}
     }
+    // `NATIVEFS_MODE=files|folders|create|text` opens that upload mode
+    if let Some(m) = crate::debug::var("NATIVEFS_MODE") {
+        if let Some(i) = ["files", "folders", "create", "text"].iter().position(|n| *n == m) {
+            ui.set_mode(i as i32);
+        }
+    }
     // `NATIVEFS_SCROLL=<px>` scrolls the page (screenshots of its lower parts without touching the mouse)
     if let Some(y) = crate::debug::var("NATIVEFS_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(400), move || {
             if let Some(ui) = weak.upgrade() {
                 ui.invoke_scroll_to(y, false);
+            }
+        });
+    }
+    // `NATIVEFS_SNAPSHOT=<file.png>[,<ms>]` saves what the main window shows after <ms> (default 2500) as a PNG:
+    // screenshots of the app's own window only, without capturing the screen
+    if let Some(v) = crate::debug::var("NATIVEFS_SNAPSHOT") {
+        let (file, ms) = match v.rsplit_once(',') {
+            Some((f, ms)) if ms.parse::<u64>().is_ok() => (f.to_owned(), ms.parse().unwrap_or(2500)),
+            _ => (v.clone(), 2500),
+        };
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(ms), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            match ui.window().take_snapshot() {
+                Ok(buf) => {
+                    let img = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec());
+                    match img.map(|i| i.save(&file)) {
+                        Some(Ok(())) => eprintln!("snapshot saved: {file}"),
+                        Some(Err(e)) => eprintln!("snapshot failed: {e}"),
+                        None => eprintln!("snapshot failed: bad buffer"),
+                    }
+                }
+                Err(e) => eprintln!("snapshot failed: {e}"),
             }
         });
     }
