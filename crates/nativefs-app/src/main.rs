@@ -2094,6 +2094,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let look = ui.global::<Look>();
     look.set_glass(config.glass);
     look.set_compact(prefs::load().compact);
+    ui.set_text_side_on(!prefs::load().text_side_off);
     look.set_smooth_scroll(config.smooth_scroll);
     ui.set_motion(config.motion.index() as i32);
     ui.set_close_to_tray(config.close_to_tray);
@@ -2793,6 +2794,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let (shared, weak) = (shared.clone(), weak.clone());
+        ui.on_text_side_toggled({
+            let weak = weak.clone();
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let off = !ui.get_text_side_on();
+                prefs::update(|p| p.text_side_off = off);
+            }
+        });
+        ui.on_text_side_changed({
+            let weak = weak.clone();
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                layout::apply(&ui, logical_size(&ui).0);
+            }
+        });
         ui.on_appearance_changed(move || {
             let Some(ui) = weak.upgrade() else { return };
             let look = ui.global::<Look>();

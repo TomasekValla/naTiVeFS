@@ -39,7 +39,14 @@ pub struct Geometry {
     pub narrow: bool,
 }
 
+#[cfg(test)]
 pub fn compute(width: f32) -> Geometry {
+    compute_for(width, false)
+}
+
+/// `text_side`: the Text mode's "Your text" card is in the right column; from 1200 px that column then takes the
+/// free room (the web's `minmax(400px, 760px)` track; its 400 px minimum shrinks to what fits just above 1200 px).
+pub fn compute_for(width: f32, text_side: bool) -> Geometry {
     let lay = if width >= THREE_COLUMNS {
         2
     } else if width >= TWO_COLUMNS {
@@ -50,12 +57,17 @@ pub fn compute(width: f32) -> Geometry {
     let big = width >= WIDE;
     let inner = width - 2.0 * MARGIN;
     let col_w = inner.min(PHONE_COL);
-    // the columns' minimum widths and the number of gaps between them
-    let (mins, gaps) = match (lay, big) {
-        (2, true) => (1120.0, 2.0),
-        (2, false) => (1080.0, 2.0),
-        _ => (760.0, 1.0),
+    let left_min = if big { 340.0 } else { 320.0 };
+    let wide_side = text_side && lay == 2;
+    let side_min = if wide_side {
+        (inner - left_min - PHONE_COL - 48.0).clamp(320.0, 400.0).floor()
+    } else if lay == 2 && big {
+        340.0
+    } else {
+        320.0
     };
+    // the columns' minimum widths and the number of gaps between them
+    let (mins, gaps) = if lay == 2 { (left_min + PHONE_COL + side_min, 2.0) } else { (PHONE_COL + 320.0, 1.0) };
     let gap = (width * 0.09 - 84.0).clamp(24.0, 128.0).min((inner - mins) / gaps).max(18.0);
     // room left after the gaps and the minimum widths, shared out like CSS grid minmax() tracks (equal shares, a
     // track stops at its maximum: the middle one first, then the left, then the right)
@@ -66,13 +78,14 @@ pub fn compute(width: f32) -> Geometry {
     let e_left = ((free - e_mid) / 2.0).min(if big { 90.0 } else { 60.0 }).floor();
     let e_side = (free - e_mid - if lay == 2 { e_left } else { 0.0 })
         .min(match (lay, big) {
+            _ if wide_side => 760.0 - side_min,
             (2, true) => 110.0,
             _ => 80.0,
         })
         .floor();
-    let left_w = if big { 340.0 } else { 320.0 } + e_left;
+    let left_w = left_min + e_left;
     let mid_w = if lay == 0 { col_w } else { PHONE_COL + e_mid };
-    let side_w = if lay == 2 && big { 340.0 } else { 320.0 } + e_side;
+    let side_w = side_min + e_side;
     let group_w = mid_w + side_w + gap + if lay == 2 { left_w + gap } else { 0.0 };
     let left_x = (width - group_w) / 2.0;
     let mid_x = if lay == 0 { (width - col_w) / 2.0 } else { left_x + if lay == 2 { left_w + gap } else { 0.0 } };
@@ -91,7 +104,7 @@ pub fn apply(ui: &MainWindow, width: f32) {
     if width < 1.0 {
         return;
     }
-    let g = compute(width);
+    let g = compute_for(width, ui.get_text_side());
     // switch first: Slint starts the glide and fixes the page before the new places arrive
     ui.invoke_set_layout(g.lay, g.big);
     ui.set_left_x(g.left_x);
@@ -158,5 +171,18 @@ mod tests {
         assert_eq!((c.left_w, c.mid_w, c.side_w), (430.0, 480.0, 450.0));
         assert_eq!((c.mid_w, c.side_w), (d.mid_w, d.side_w));
         assert_eq!(compute(1000.0).mid_w, compute(1150.0).mid_w);
+    }
+
+    #[test]
+    fn text_side_widens_the_right_column_from_1200_px() {
+        for w in [1200.0, 1250.0, 1400.0, 1600.0, 1920.0, 2560.0] {
+            let (a, b) = (compute(w), compute_for(w, true));
+            assert!(b.side_w >= a.side_w && b.side_w <= 760.0, "{w}: {} -> {}", a.side_w, b.side_w);
+            assert!(b.side_x + b.side_w <= w - 19.0, "{w}: right column leaves the window");
+            assert!(b.left_x >= 19.0 && b.mid_w >= 440.0 && b.left_w >= 320.0, "{w}: {b:?}");
+        }
+        assert!(compute_for(1600.0, true).side_w > compute(1600.0).side_w + 100.0);
+        // two columns (900-1199) keep their widths
+        assert_eq!(compute_for(1000.0, true), compute(1000.0));
     }
 }

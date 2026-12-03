@@ -198,6 +198,72 @@ component LinkCards inherits VerticalLayout {
     }
 }
 
+// The Text mode's text field (the web's #textContentInput): small in the upload card, or big in the "Your text"
+// card on the right of wide windows. Only one of the two exists at a time; both edit the same text and share the
+// scroll position (`scroll` / `max-scroll` are bound to the window's text-scroll / text-max).
+component TextEditBox inherits Rectangle {
+    in-out property <string> text;
+    in-out property <length> scroll;
+    in-out property <length> max-scroll;
+    in property <length> font-size: 13.6px;
+    // the wheel over the box: true = the box took it (the window decides, see `nested-wheel`)
+    callback wheel() -> bool;
+    callback edited(string);
+    property <length> view-h: self.height - 30px;
+    border-radius: 14px;
+    background: Palette.glass;
+    border-width: 1px;
+    border-color: tc.has-focus ? Palette.accent : Palette.border;
+    // a new box (the other one was shown before) and a resized one measure their own text again
+    init => { root.max-scroll = max(0px, tc.preferred-height - root.view-h); }
+    changed view-h => { root.max-scroll = max(0px, tc.preferred-height - root.view-h); }
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        // Slint delivers the wheel to what is under the cursor: this box scrolls, and at either end the wheel
+        // goes on to the page (like the web's overflow boxes)
+        scroll-event(e) => {
+            if (root.wheel()) { return accept; }
+            return reject;
+        }
+        Rectangle {
+            x: 17px;
+            y: 15px;
+            width: parent.width - 34px;
+            height: root.view-h;
+            clip: true;
+            tc := TextInput {
+                y: -clamp(root.scroll, 0px, root.max-scroll);
+                changed preferred-height => { root.max-scroll = max(0px, self.preferred-height - root.view-h); }
+                width: parent.width;
+                height: max(parent.height, self.preferred-height);
+                text <=> root.text;
+                single-line: false;
+                vertical-alignment: top;
+                wrap: word-wrap;
+                font-size: root.font-size;
+                font-weight: 500;
+                color: Palette.text;
+                edited => { root.edited(self.text); }
+                // keep the cursor in view (the web's textarea scrolls by itself)
+                cursor-position-changed(p) => {
+                    if (p.y - root.scroll < 0px) { root.scroll = max(0px, p.y); }
+                    if (p.y + 22px - root.scroll > root.view-h) { root.scroll = p.y + 22px - root.view-h; }
+                }
+            }
+            Text {
+                y: 0px;
+                width: parent.width;
+                visible: root.text == "";
+                text: "Paste or type your text here...";
+                vertical-alignment: top;
+                font-size: root.font-size;
+                color: Palette.dim.with-alpha(0.5);
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     in property <string> title-text: "naTiVeFS";
     // short message at the bottom ("There is no TVFS link on the clipboard.")
@@ -355,6 +421,14 @@ export component MainWindow inherits Window {
         if (root.autoscroll-target == 3) { root.raw-scroll = clamp(clamp(root.raw-scroll, 0px, root.raw-max) + dy, 0px, root.raw-max); return; }
         root.scroll-by(dy, false);
     }
+    // the text field's wheel (either box): autoscroll probe from Rust, else scroll it
+    function text-wheel() -> bool {
+        if (root.wheel-probe) {
+            if (root.nested-can(2)) { root.autoscroll-target = 2; return true; }
+            return false;
+        }
+        return root.nested-wheel(2);
+    }
     function nested-wheel(which: int) -> bool {
         if (root.confirm-kind != 0) { return false; }
         if (which == 1) {
@@ -440,6 +514,14 @@ export component MainWindow inherits Window {
     // text mode
     in-out property <string> text-name;
     in-out property <string> text-content;
+    // Settings > Appearance > Text field on the right (the web's `tvfs_text_side`)
+    in-out property <bool> text-side-on: true;
+    callback text-side-toggled();
+    // Text mode on a wide window: the text field is big in the "Your text" card at the top of the right column
+    out property <bool> text-side: root.mode == 3 && root.lay >= 1 && root.text-side-on;
+    // Rust widens the right column (1200 px and up) while it is there
+    callback text-side-changed();
+    changed text-side => { root.text-side-changed(); }
     in property <bool> text-md;
     in property <bool> text-md-manual;
     in property <string> text-size: "0 B";
@@ -635,7 +717,7 @@ export component MainWindow inherits Window {
     // the cards' places from the top: 40 px above and below the page, 18 px between stacked cards
     property <length> page-pad: 40px;
     property <length> stack-gap: Look.compact ? 10px : 18px;
-    property <length> recent-y: root.lay == 0 ? root.page-pad + card-main.height + root.stack-gap : root.page-pad;
+    property <length> recent-y: root.lay == 0 ? root.page-pad + card-main.height + root.stack-gap : root.page-pad + (root.text-side ? card-write.height + root.stack-gap : 0px);
     property <length> info-y: root.page-pad + card-main.height + root.stack-gap + (root.lay == 0 ? card-recent.height + root.stack-gap : 0px);
     property <length> check-y: root.lay == 0 ? root.page-pad : root.recent-y + card-recent.height + root.stack-gap;
     // File Check is for TVFS accounts (tier 1+): not shown to the host or when logged out (as on the web)
@@ -1298,63 +1380,21 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     spacing: 6px;
                                     Text { text: "CONTENT"; font-size: 11.52px; font-weight: 700; letter-spacing: 0.81px; color: Palette.dim; }
-                                    ta-box := Rectangle {
-                                        property <length> view-h: self.height - 30px;
-                                        height: 160px;
-                                        border-radius: 14px;
-                                        background: Palette.glass;
-                                        border-width: 1px;
-                                        border-color: tc.has-focus ? Palette.accent : Palette.border;
-                                        TouchArea {
-                                            width: parent.width;
-                                            height: parent.height;
-                                            // Slint delivers the wheel to what is under the cursor: this box scrolls, and at either end the wheel
-                                            // goes on to the page (like the web's overflow boxes)
-                                            scroll-event(e) => {
-                                                // middle-click probe from Rust: autoscroll this box if it can scroll
-                                                if (root.wheel-probe) {
-                                                    if (root.nested-can(2)) { root.autoscroll-target = 2; return accept; }
-                                                    return reject;
-                                                }
-                                                if (root.nested-wheel(2)) { return accept; }
-                                                return reject;
-                                            }
-                                            Rectangle {
-                                                x: 17px;
-                                                y: 15px;
-                                                width: parent.width - 34px;
-                                                height: ta-box.view-h;
-                                                clip: true;
-                                                tc := TextInput {
-                                                    y: -root.text-scroll;
-                                                    changed preferred-height => { root.text-max = max(0px, self.preferred-height - ta-box.view-h); }
-                                                    width: parent.width;
-                                                    height: max(parent.height, self.preferred-height);
-                                                    text <=> root.text-content;
-                                                    single-line: false;
-                                                    vertical-alignment: top;
-                                                    wrap: word-wrap;
-                                                    font-size: 13.6px;
-                                                    font-weight: 500;
-                                                    color: Palette.text;
-                                                    edited => { root.text-edited(self.text); }
-                                                    // keep the cursor in view (the web's textarea scrolls by itself)
-                                                    cursor-position-changed(p) => {
-                                                        if (p.y - root.text-scroll < 0px) { root.text-scroll = max(0px, p.y); }
-                                                        if (p.y + 22px - root.text-scroll > ta-box.view-h) { root.text-scroll = p.y + 22px - ta-box.view-h; }
-                                                    }
-                                                }
-                                                Text {
-                                                    y: 0px;
-                                                    width: parent.width;
-                                                    visible: root.text-content == "";
-                                                    text: "Paste or type your text here...";
-                                                    vertical-alignment: top;
-                                                    font-size: 13.6px;
-                                                    color: Palette.dim.with-alpha(0.5);
-                                                }
-                                            }
+                                    if !root.text-side : VerticalLayout {
+                                        TextEditBox {
+                                            height: 160px;
+                                            text <=> root.text-content;
+                                            scroll <=> root.text-scroll;
+                                            max-scroll <=> root.text-max;
+                                            wheel => { return root.text-wheel(); }
+                                            edited(t) => { root.text-edited(t); }
                                         }
+                                    }
+                                    // `.text-moved-note`
+                                    if root.text-side : VerticalLayout {
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
+                                        Text { text: "Write in the \"Your text\" card on the right →"; font-size: 12.48px; color: Palette.dim; wrap: word-wrap; }
                                     }
                                     // TXT / MD switch (`.magix-row`)
                                     HorizontalLayout {
@@ -1941,6 +1981,43 @@ export component MainWindow inherits Window {
                         }
                     }
                     }
+                    // ── "Your text" (the web's #writeCard): Text mode on a wide window, the text field big on the right
+                    Slot {
+                        x: root.side-x;
+                        y: root.page-pad;
+                        width: root.side-w;
+                        height: card-write.height;
+                        shown: root.page == 0 && root.text-side;
+                        glide: root.glide;
+                        animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    card-write := GlassCard {
+                        height: lay-yt.preferred-height;
+                        lay-yt := VerticalLayout {
+                            padding-top: root.side-pad-v;
+                            padding-bottom: root.side-pad-v;
+                            padding-left: root.side-pad-h;
+                            padding-right: root.side-pad-h;
+                            spacing: 12px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "Your text"; font-size: 16px; font-weight: 800; letter-spacing: -0.16px; color: Palette.text; vertical-alignment: center; }
+                                Text { text: ".txt or .md, set in the upload card"; font-size: 10.56px; color: Palette.dim; opacity: 0.7; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            }
+                            if root.text-side : VerticalLayout {
+                                TextEditBox {
+                                    // nearly as tall as the window (the web's calc(100vh - 220px), at least 360 px)
+                                    height: max(360px, root.height - 220px);
+                                    font-size: 14.72px;
+                                    text <=> root.text-content;
+                                    scroll <=> root.text-scroll;
+                                    max-scroll <=> root.text-max;
+                                    wheel => { return root.text-wheel(); }
+                                    edited(t) => { root.text-edited(t); }
+                                }
+                            }
+                        }
+                    }
+                    }
                     // ── recently uploaded ─────────────────────────────────────────
                     Slot {
                         x: root.lay == 0 ? root.mid-x : root.side-x;
@@ -2315,6 +2392,27 @@ export component MainWindow inherits Window {
                                                 rla := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Look.compact = false; root.appearance-changed(); } }
                                             }
                                         }
+                                    }
+                                }
+                                // web: Settings > Appearance > Text field on the right (`#textSideSwitch`)
+                                SettingCard {
+                                    height: lay-ts.preferred-height;
+                                    lay-ts := VerticalLayout {
+                                        padding-top: Look.compact ? 11px : 16px;
+                                        padding-bottom: Look.compact ? 11px : 16px;
+                                        padding-left: Look.compact ? 14px : 18px;
+                                        padding-right: Look.compact ? 14px : 18px;
+                                        spacing: Look.compact ? 6px : 8px;
+                                        SettingRow {
+                                            label: "Text field on the right";
+                                            Seg {
+                                                controlled: true;
+                                                options: ["Off", "On"];
+                                                selected: root.text-side-on ? 1 : 0;
+                                                picked(i) => { root.text-side-on = i == 1; root.text-side-toggled(); }
+                                            }
+                                        }
+                                        Explain { text: "Wide windows: in the Text mode the text field opens as a big card on the right. Off = it stays small in the upload card."; }
                                     }
                                 }
                                 SettingCard {

@@ -12,6 +12,8 @@ pub struct AppPrefs {
     pub voice_auto: bool,
     /// Settings > Appearance > Layout: Compact (less space around and between the cards).
     pub compact: bool,
+    /// Settings > Appearance > Text field on the right switched Off (the Text mode keeps the field in the upload card).
+    pub text_side_off: bool,
     /// Where the main window was last (restored when it is first shown, if it still fits on a screen).
     pub window: Option<WindowGeom>,
 }
@@ -28,7 +30,7 @@ pub struct WindowGeom {
 
 impl Default for AppPrefs {
     fn default() -> Self {
-        Self { voice_level: 1.0, voice_auto: false, compact: false, window: None }
+        Self { voice_level: 1.0, voice_auto: false, compact: false, text_side_off: false, window: None }
     }
 }
 
