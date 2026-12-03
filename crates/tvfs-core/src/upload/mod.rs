@@ -10,7 +10,7 @@ pub mod run;
 pub mod stats;
 
 pub use engine::{protected_limit_message, Event, FileResult, Outcome, RunReport, UploadRequest, Uploader, PROTECTED_MAX_FILES};
-pub use file::{inspect, walk_folder, Rejected, UploadFile};
+pub use file::{inspect, walk_folder, AiLevel, Rejected, UploadFile};
 pub use plan::{ChunkMode, ChunkPlan};
 pub use resume::{ResumeRecord, ResumeStore};
 pub use run::{Control, Phase, Run, RunStatus, Snapshot};

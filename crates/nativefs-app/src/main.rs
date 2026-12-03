@@ -2493,6 +2493,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    // the AI level lives in the UI property (read when the text is added); picking by hand ends a running blink
+    {
+        let weak = weak.clone();
+        ui.on_text_ai_pick(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_text_ai_flash(false);
+            }
+        });
+    }
     {
         let weak = weak.clone();
         ui.on_add_text(move || {

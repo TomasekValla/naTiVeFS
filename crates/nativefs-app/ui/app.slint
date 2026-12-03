@@ -441,6 +441,9 @@ export component MainWindow inherits Window {
     in property <bool> text-md;
     in property <bool> text-md-manual;
     in property <string> text-size: "0 B";
+    // "written with AI" of the text: 0 = no, 1 = partly, 2 = fully; flash = a short red blink after an automatic change
+    in-out property <int> text-ai: 0;
+    in property <bool> text-ai-flash;
     // TVFS settings card
     in-out property <bool> users-only;
     // "Who can open" of the next upload (starts with the Users Only default from Settings): true = TVFS users only
@@ -542,6 +545,7 @@ export component MainWindow inherits Window {
     callback forget-unfinished(string);
     callback text-edited(string);
     callback text-mode-pick(bool);
+    callback text-ai-pick(int);
     callback add-text();
     callback paste-files();
     callback capture(int);
@@ -1362,6 +1366,31 @@ export component MainWindow inherits Window {
                                         Text { text: root.text-md-manual ? "manual" : "auto-detected"; font-size: 9.6px; font-italic: true; color: Palette.dim; opacity: 0.6; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
                                         Text { text: root.text-size; font-size: 10.4px; font-weight: 600; color: Palette.dim; opacity: 0.7; vertical-alignment: top; }
+                                    }
+                                    // "Written with AI" (the web's #aiSection): sent with the upload; the reader page then shows a
+                                    // note, the file itself stays as it is. A big Markdown paste sets it and blinks the switch red.
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: ai-seg.width;
+                                            height: ai-seg.height;
+                                            ai-seg := Seg {
+                                                controlled: true;
+                                                options: ["No", "Partly", "Fully"];
+                                                selected: root.text-ai;
+                                                picked(i) => { root.text-ai = i; root.text-ai-pick(i); }
+                                            }
+                                            Rectangle {
+                                                border-radius: 10px;
+                                                border-width: 2px;
+                                                border-color: #ff4d5a;
+                                                background: #ff4d5a26;
+                                                opacity: root.text-ai-flash ? 1 : 0;
+                                                animate opacity { duration: 220ms; }
+                                            }
+                                        }
+                                        Text { text: "written with AI"; font-size: 9.6px; font-italic: true; color: Palette.dim; opacity: 0.6; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
                                     }
                                 }
                                 Rectangle {

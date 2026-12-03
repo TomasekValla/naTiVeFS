@@ -834,6 +834,7 @@ async fn upload_chunked(ctx: Arc<Ctx>, idx: usize, file: UploadFile, slot_state:
                 expiration_minutes: ctx.expiration,
                 batch_id: ctx.batch_id.clone(),
                 voice_note: file.voice_note,
+                ai_generated: file.ai.map(|a| a.as_str().to_owned()),
             };
             let body = serde_json::to_value(&init).map_err(|e| FileError::Failed(e.to_string()))?;
             let r: UploadInitResponse = with_retries(&ctx, "upload init", Retry::TransientOnly, |_| {
@@ -1036,6 +1037,9 @@ async fn upload_small(ctx: Arc<Ctx>, idx: usize, file: UploadFile, slot_state: A
             }
             if file.voice_note {
                 after.push(("voiceNote", "1".to_string()));
+            }
+            if let Some(a) = file.ai {
+                after.push(("aiGenerated", a.as_str().to_string()));
             }
             let r: UploadCompleteResponse =
                 send_multipart(&ctx, "api/upload", &[], &[part], &after, Some(timeout), &sent, "Upload").await?;

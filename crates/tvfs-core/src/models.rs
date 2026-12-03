@@ -226,6 +226,9 @@ pub struct UploadInit {
     /// Marks a recording made with the app's voice recorder; omitted when false so old servers see no change.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub voice_note: bool,
+    /// "Written with AI" for .txt / .md: `"partly"` or `"fully"`; the server shows a note on the reader page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_generated: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -505,9 +508,13 @@ mod tests {
             expiration_minutes: 60,
             batch_id: None,
             voice_note: false,
+            ai_generated: None,
         };
         assert!(serde_json::to_value(&init).unwrap().get("voiceNote").is_none());
+        assert!(serde_json::to_value(&init).unwrap().get("aiGenerated").is_none());
         init.voice_note = true;
+        init.ai_generated = Some("partly".into());
         assert_eq!(serde_json::to_value(&init).unwrap()["voiceNote"], true);
+        assert_eq!(serde_json::to_value(&init).unwrap()["aiGenerated"], "partly");
     }
 }

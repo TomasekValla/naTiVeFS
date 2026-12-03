@@ -210,6 +210,7 @@ mod tests {
             folder: String::new(),
             anon_name: None,
             voice_note: false,
+            ai: None,
         }
     }
 

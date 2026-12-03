@@ -15,7 +15,7 @@ use tvfs_core::fmt::{fmt_bytes, fmt_speed_mbps, fmt_speed_mbs, fmt_speed_mbs_par
 use tvfs_core::models::{BatchCompleteResponse, ProtectedShareResponse, UploadCompleteResponse};
 use tvfs_core::upload::plan::{commit_fixed, evaluate_fixed, ChunkMode, FixedWarning};
 use tvfs_core::upload::stats::{ComparisonKind, StatsReport};
-use tvfs_core::upload::{inspect, walk_folder, Control, Event, Outcome, Phase, Run, RunReport, RunStatus, UploadFile, UploadRequest};
+use tvfs_core::upload::{inspect, walk_folder, AiLevel, Control, Event, Outcome, Phase, Run, RunReport, RunStatus, UploadFile, UploadRequest};
 
 use crate::{copy_to_clipboard, on_ui, push_recent, LocalShare, Shared};
 use crate::{BatchRow, FileProgressRow, MainWindow, MetricTile, PillState, QueueRow};
@@ -46,6 +46,10 @@ struct UiState {
     /// Text-mode files written to the temp folder (removed after the upload).
     temp_files: Vec<PathBuf>,
     text_md_manual: bool,
+    /// The text field as it was before the last edit (to see what a paste inserted).
+    text_prev: String,
+    /// Ends the red blink of the "written with AI" switch after an automatic change.
+    ai_flash_timer: Option<slint::Timer>,
     /// The Cancel button paused the upload; remembers whether it was paused before.
     paused_before_cancel: bool,
     stats_timer: Option<slint::Timer>,
@@ -344,10 +348,46 @@ pub fn looks_like_markdown(text: &str) -> bool {
     })
 }
 
+/// A paste of at least this many characters that looks like Markdown sets "written with AI" (like the web).
+const AI_PASTE_MIN: usize = 300;
+
+/// What one edit inserted and what of the old text stayed: `(inserted, kept)` (common prefix and suffix kept).
+fn edit_diff<'a>(old: &'a str, new: &'a str) -> (&'a str, String) {
+    let prefix = old.char_indices().zip(new.chars()).take_while(|((_, a), b)| a == b).last().map_or(0, |((i, c), _)| i + c.len_utf8());
+    let (old_rest, new_rest) = (&old[prefix..], &new[prefix..]);
+    let suffix = old_rest.chars().rev().zip(new_rest.chars().rev()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum::<usize>();
+    let inserted = &new_rest[..new_rest.len() - suffix];
+    (inserted, format!("{}{}", &old[..prefix], &old_rest[old_rest.len() - suffix..]))
+}
+
+/// The automatic "written with AI" level after an edit, if it was a big Markdown paste: an empty field (or one
+/// already "Fully") -> Fully, otherwise Partly.
+fn auto_ai_level(old: &str, new: &str, current: i32) -> Option<i32> {
+    let (inserted, kept) = edit_diff(old, new);
+    if inserted.chars().count() < AI_PASTE_MIN || !looks_like_markdown(inserted) {
+        return None;
+    }
+    Some(if !kept.trim().is_empty() && current != 2 { 1 } else { 2 })
+}
+
 pub fn text_edited(ui: &MainWindow, text: &str) {
     ui.set_text_size(fmt_bytes(text.len() as u64).into());
     if !with_state(|s| s.text_md_manual) {
         ui.set_text_md(looks_like_markdown(text));
+    }
+    let old = with_state(|s| std::mem::replace(&mut s.text_prev, text.to_owned()));
+    if let Some(level) = auto_ai_level(&old, text, ui.get_text_ai()) {
+        ui.set_text_ai(level);
+        // a short red blink says the switch changed by itself
+        ui.set_text_ai_flash(true);
+        let weak = ui.as_weak();
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::SingleShot, Duration::from_millis(1300), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_text_ai_flash(false);
+            }
+        });
+        with_state(|s| s.ai_flash_timer = Some(t));
     }
 }
 
@@ -391,8 +431,12 @@ pub fn add_text(ui: &MainWindow) {
     with_state(|s| {
         s.temp_files.push(path.clone());
         s.text_md_manual = false;
+        s.text_prev.clear();
     });
-    add_paths(ui, vec![path]);
+    add_paths(ui, vec![path.clone()]);
+    let ai = AiLevel::from_index(ui.get_text_ai());
+    with_state(|s| s.queue.iter_mut().filter(|f| f.path == path).for_each(|f| f.ai = ai));
+    ui.set_text_ai(0);
     ui.set_text_name("".into());
     ui.set_text_content("".into());
     ui.set_text_size("0 B".into());
@@ -1154,6 +1198,28 @@ pub fn chunk_mode_changed(ui: &MainWindow, shared: &Shared, auto: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn big_markdown_paste_sets_the_ai_level() {
+        let md = format!("# Title
+
+{}", "Some generated sentence here. ".repeat(12));
+        assert_eq!(auto_ai_level("", &md, 0), Some(2), "empty field -> fully");
+        assert_eq!(auto_ai_level("My own intro.
+", &format!("My own intro.
+{md}"), 0), Some(1), "own text kept -> partly");
+        assert_eq!(auto_ai_level("My own intro.
+", &format!("My own intro.
+{md}"), 2), Some(2), "already fully stays fully");
+        assert_eq!(auto_ai_level("", &"plain words only ".repeat(30), 0), None, "not Markdown");
+        assert_eq!(auto_ai_level("# a
+", "# a
+b", 0), None, "typing");
+        let (ins, kept) = edit_diff("abc XYZ def", "abc 12345 def");
+        assert_eq!((ins, kept.as_str()), ("12345", "abc  def"));
+        let (ins, _) = edit_diff("žluť", "žluťoučký");
+        assert_eq!(ins, "oučký");
+    }
 
     #[test]
     fn markdown_detection_like_the_web() {

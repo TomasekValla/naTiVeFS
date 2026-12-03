@@ -24,6 +24,32 @@ pub struct UploadFile {
     pub anon_name: Option<String>,
     /// Recorded with the app's voice recorder: sent to the server as `voiceNote`.
     pub voice_note: bool,
+    /// .txt / .md written with AI: sent as `aiGenerated` (the reader page then shows a note; the file is unchanged).
+    pub ai: Option<AiLevel>,
+}
+
+/// How much of a text upload was written with generative AI (the web's No / Partly / Fully switch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiLevel {
+    Partly,
+    Fully,
+}
+
+impl AiLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AiLevel::Partly => "partly",
+            AiLevel::Fully => "fully",
+        }
+    }
+    /// The switch index used by the UI: 0 = no, 1 = partly, 2 = fully.
+    pub fn from_index(i: i32) -> Option<AiLevel> {
+        match i {
+            1 => Some(AiLevel::Partly),
+            2 => Some(AiLevel::Fully),
+            _ => None,
+        }
+    }
 }
 
 impl UploadFile {
@@ -130,7 +156,7 @@ pub fn inspect(path: &Path, folder: Option<String>) -> Result<UploadFile, Reject
         mime = sniffed.mime_type().to_owned();
     }
     let folder = folder.unwrap_or_default();
-    Ok(UploadFile { path: path.to_owned(), base, ext, size: meta.len(), mime, modified_ms, folder, anon_name: None, voice_note: false })
+    Ok(UploadFile { path: path.to_owned(), base, ext, size: meta.len(), mime, modified_ms, folder, anon_name: None, voice_note: false, ai: None })
 }
 
 fn sniff(path: &Path) -> Option<infer::Type> {
