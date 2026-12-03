@@ -521,6 +521,7 @@ pub fn start_upload(ui: &MainWindow, shared: &Arc<Shared>) {
         Vec::new()
     };
     ui.set_per_file(ModelRc::new(VecModel::from(rows)));
+    ui.set_pf_active(-1);
     with_state(|s| s.run = Some(run.clone()));
     *shared.active_run.lock().unwrap() = Some(run.clone());
     start_render_timer(ui, shared);
@@ -554,6 +555,41 @@ pub fn start_render_timer(ui: &MainWindow, shared: &Arc<Shared>) {
     render(&weak, &shared, &run);
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(500), move || {
         render(&weak, &shared, &run);
+    });
+    with_state(|s| s.timer = Some(timer));
+}
+
+/// Debug switch `NATIVEFS_UPLOAD_DEMO=<n>`: the progress card with `n` made-up files, one finishing every
+/// 700 ms (looks at the per-file list without a server). Stops after the last file.
+pub fn demo_progress(ui: &MainWindow, n: usize) {
+    let n = n.max(2);
+    ui.set_uploading(true);
+    ui.set_prog_status(format!("Uploading file 1/{n}").into());
+    let rows: Vec<FileProgressRow> =
+        (0..n).map(|i| FileProgressRow { name: format!("photo-{:03}.jpg", i + 1).into(), pct: 0.0, state: 0, status: "wait".into() }).collect();
+    let model = std::rc::Rc::new(VecModel::from(rows));
+    ui.set_per_file(ModelRc::from(model.clone()));
+    ui.set_pf_active(-1);
+    let step = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let timer = slint::Timer::default();
+    let weak = ui.as_weak();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(350), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = step.get();
+        let (i, half) = (s / 2, s % 2 == 1);
+        if i >= n {
+            with_state(|st| st.timer = None);
+            return;
+        }
+        let mut row = model.row_data(i).unwrap();
+        (row.state, row.pct, row.status) = if half { (2, 1.0, "✓".into()) } else { (1, 0.5, "50%".into()) };
+        model.set_row_data(i, row);
+        if !half {
+            ui.set_pf_active(i as i32);
+            ui.set_prog_status(format!("Uploading file {}/{n}", i + 1).into());
+        }
+        ui.set_prog_frac((s + 1) as f32 / (2 * n) as f32);
+        step.set(s + 1);
     });
     with_state(|s| s.timer = Some(timer));
 }
@@ -641,6 +677,9 @@ fn render(weak: &Weak<MainWindow>, shared: &Arc<Shared>, run: &Arc<Run>) {
     // per-file rows
     let model = ui.get_per_file();
     if let Some(vm) = model.as_any().downcast_ref::<VecModel<FileProgressRow>>() {
+        if let Some(a) = s.files.iter().position(|(phase, _, _)| matches!(phase, Phase::Active)) {
+            ui.set_pf_active(a as i32);
+        }
         for (i, (phase, bytes, size)) in s.files.iter().enumerate() {
             let Some(mut row) = vm.row_data(i) else { continue };
             let p = if *size > 0 { *bytes as f32 / *size as f32 } else { 1.0 };

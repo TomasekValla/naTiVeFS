@@ -22,7 +22,8 @@ Debug builds only:
 | `NATIVEFS_DEMO=1` / `0` | Logged-in screen with fake recent files / logged-out screen with fake status chips; no server needed. |
 | `NATIVEFS_PAGE=settings\|check` | Opens that page of the main window. |
 | `NATIVEFS_SCROLL=<px>` | Scrolls the main page (screenshots of its lower parts). |
-| `NATIVEFS_MODE=files|folders|create|text` | Opens that upload mode of the main window. |
+| `NATIVEFS_MODE=files\|folders\|create\|text` | Opens that upload mode of the main window. |
+| `NATIVEFS_UPLOAD_DEMO=<n>` | Shows the upload progress card with `n` made-up files, one finishing every 700 ms (no server). |
 | `NATIVEFS_SNAPSHOT=<file.png>[,<ms>]` | Saves the main window as a PNG after `<ms>` (default 2500): screenshots of the app window itself, without capturing the screen. |
 | `NATIVEFS_UPDATE_OFFER=1` | Shows the "restart to update" offer. |
 | `NATIVEFS_NOTIFY_TEST=1` | Shows one "Upload finished" notification at start (registers the Windows toast identity). |

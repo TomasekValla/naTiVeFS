@@ -394,6 +394,8 @@ export component MainWindow inherits Window {
     in property <string> prog-avg;
     in property <color> prog-color: Palette.dot-good;
     in property <[FileProgressRow]> per-file;
+    // index of the file being uploaded in `per-file` (-1 = none): the list scrolls to keep it in view
+    in property <int> pf-active: -1;
     // "Upload Performance" card
     in property <bool> stats-visible;
     in property <string> stats-elapsed;
@@ -1676,32 +1678,71 @@ export component MainWindow inherits Window {
                                     Text { horizontal-stretch: 1; text: root.prog-te; font-size: 12px; color: Palette.dim; }
                                     Text { text: root.prog-mbps + " • " + root.prog-avg; font-size: 12px; color: Palette.dim; }
                                 }
-                                if root.per-file.length > 1 : VerticalLayout {
+                                // a long batch scrolls inside about 8 rows and follows the file being uploaded
+                                // (like the web); the user's own scrolling pauses the following for 4 s
+                                if root.per-file.length > 1 : pf-list := VerticalLayout {
                                     padding-top: 4px;
-                                    spacing: 6px;
-                                    for pf in root.per-file : HorizontalLayout {
-                                        height: 14px;
-                                        spacing: 8px;
-                                        Text { width: 100px; text: pf.name; font-size: 11.2px; color: Palette.dim; overflow: elide; vertical-alignment: center; }
-                                        Rectangle {
-                                            horizontal-stretch: 1;
-                                            Rectangle {
-                                                y: (parent.height - self.height) / 2;
-                                                height: 4px;
-                                                border-radius: 2px;
-                                                background: Palette.border;
-                                                clip: true;
+                                    property <int> active: root.pf-active;
+                                    property <duration> user-t: -10s;
+                                    property <duration> glide: 0ms;
+                                    changed active => {
+                                        if (self.active >= 0 && animation-tick() - self.user-t > 4s) {
+                                            self.glide = 260ms;
+                                            pf-fl.viewport-y = -clamp((self.active - 2) * 20px, 0px, max(0px, pf-fl.viewport-height - pf-fl.height));
+                                        }
+                                    }
+                                    Timer {
+                                        interval: 300ms;
+                                        running: pf-list.glide > 0ms;
+                                        triggered => { pf-list.glide = 0ms; }
+                                    }
+                                    pf-box := Rectangle {
+                                        height: min(pf-fl.viewport-height, 152px);
+                                        property <bool> scrolls: pf-fl.viewport-height > self.height + 1px;
+                                        pf-fl := Flickable {
+                                            width: pf-box.width - (pf-box.scrolls ? 8px : 0px);
+                                            viewport-height: root.per-file.length * 20px - 6px;
+                                            animate viewport-y { duration: pf-list.glide; easing: ease-out; }
+                                            flicked => { pf-list.glide = 0ms; pf-list.user-t = animation-tick(); }
+                                            for pf[i] in root.per-file : HorizontalLayout {
+                                                property <length> top: i * 20px + pf-fl.viewport-y;
+                                                y: i * 20px;
+                                                width: pf-fl.width;
+                                                height: 14px;
+                                                spacing: 8px;
+                                                // soft edges where more rows are hidden above / below
+                                                opacity: min(pf-fl.viewport-y < -1px ? clamp((self.top + 7px) / 18px, 0.12, 1) : 1, pf-fl.viewport-y > pf-fl.height - pf-fl.viewport-height + 1px ? clamp((pf-fl.height - self.top - 7px) / 18px, 0.12, 1) : 1);
+                                                Text { width: 100px; text: pf.name; font-size: 11.2px; color: Palette.dim; overflow: elide; vertical-alignment: center; }
                                                 Rectangle {
-                                                    x: 0px;
-                                                    width: (pf.state == 2 ? 1.0 : (pf.state == 0 ? 0.0 : pf.pct)) * parent.width;
-                                                    height: parent.height;
-                                                    border-radius: 2px;
-                                                    background: pf.state == 2 ? Palette.dot-good : (pf.state == 3 ? Palette.bad : (pf.state == 1 ? Palette.warn : Palette.border));
-                                                    animate width { duration: 200ms; easing: ease-out; }
+                                                    horizontal-stretch: 1;
+                                                    Rectangle {
+                                                        y: (parent.height - self.height) / 2;
+                                                        height: 4px;
+                                                        border-radius: 2px;
+                                                        background: Palette.border;
+                                                        clip: true;
+                                                        Rectangle {
+                                                            x: 0px;
+                                                            width: (pf.state == 2 ? 1.0 : (pf.state == 0 ? 0.0 : pf.pct)) * parent.width;
+                                                            height: parent.height;
+                                                            border-radius: 2px;
+                                                            background: pf.state == 2 ? Palette.dot-good : (pf.state == 3 ? Palette.bad : (pf.state == 1 ? Palette.warn : Palette.border));
+                                                            animate width { duration: 200ms; easing: ease-out; }
+                                                        }
+                                                    }
                                                 }
+                                                Text { width: 40px; text: pf.status; font-size: 9.92px; color: Palette.dim; horizontal-alignment: right; vertical-alignment: center; }
                                             }
                                         }
-                                        Text { width: 40px; text: pf.status; font-size: 9.92px; color: Palette.dim; horizontal-alignment: right; vertical-alignment: center; }
+                                        // thin scrollbar, so it is clear that more files are below
+                                        if pf-box.scrolls : Rectangle {
+                                            x: pf-box.width - 4px;
+                                            width: 4px;
+                                            height: max(16px, pf-box.height * pf-box.height / pf-fl.viewport-height);
+                                            y: (pf-box.height - self.height) * (-pf-fl.viewport-y / max(1px, pf-fl.viewport-height - pf-fl.height));
+                                            border-radius: 2px;
+                                            background: #8c8ca073;
+                                        }
                                     }
                                 }
                             }

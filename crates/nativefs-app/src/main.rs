@@ -1874,6 +1874,10 @@ fn apply_demo(ui: &MainWindow) {
         Some("check") => ui.set_page(2),
         _ => {}
     }
+    // `NATIVEFS_UPLOAD_DEMO=<n>` shows the upload progress with n made-up files
+    if let Some(n) = crate::debug::var("NATIVEFS_UPLOAD_DEMO").and_then(|v| v.parse::<usize>().ok()) {
+        upload_ui::demo_progress(&ui, n);
+    }
     // `NATIVEFS_MODE=files|folders|create|text` opens that upload mode
     if let Some(m) = crate::debug::var("NATIVEFS_MODE") {
         if let Some(i) = ["files", "folders", "create", "text"].iter().position(|n| *n == m) {
