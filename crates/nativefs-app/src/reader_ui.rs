@@ -169,6 +169,13 @@ pub fn open(shared: &Arc<Shared>, content: Content) {
     window.set_file_name(content.name.clone().into());
     window.set_local(content.local_path().is_some());
     window.set_markdown(markdown);
+    // debug builds: `NATIVEFS_READER_AI=partly|fully` shows the note on any file (local files have no reader page)
+    let ai = content.ai_written.or(match crate::debug::var("NATIVEFS_READER_AI").as_deref() {
+        Some("fully") => Some(tvfs_core::content::AiWritten::Fully),
+        Some(_) => Some(tvfs_core::content::AiWritten::Partly),
+        None => None,
+    });
+    window.set_ai_note(ai.map(|a| a.note()).unwrap_or_default().into());
     window.set_status("Loading…".into());
     window.set_smooth_scroll(cfg.smooth_scroll);
     let reader = Rc::new(RefCell::new(Reader {
@@ -197,6 +204,8 @@ pub fn open(shared: &Arc<Shared>, content: Content) {
     wire(shared, &reader);
     READERS.with(|r| r.borrow_mut().push(reader.clone()));
     windows::place(window.window());
+    // `NATIVEFS_READER_SNAPSHOT=<file.png>[,<ms>][;...]`: PNGs of the reader window
+    crate::debug::snapshots(&window, "NATIVEFS_READER_SNAPSHOT");
     let _ = window.show();
     windows::raise(&window);
     let zoom = reader.borrow().zoom;

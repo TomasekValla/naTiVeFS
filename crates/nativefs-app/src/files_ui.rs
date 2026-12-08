@@ -300,6 +300,7 @@ pub fn open_batch(shared: &Arc<Shared>, b: BatchPage) {
             protected: false,
             page: f.url.clone(),
             voice_note: false,
+            ai_written: None,
         })
         .collect();
     let files: Vec<ListFile> = b
@@ -421,7 +422,7 @@ fn open_list(
                         Ok(link) => {
                             w.set_zip_label("Download ZIP".into());
                             let name = link.rsplit('/').next().unwrap_or("batch.zip").to_owned();
-                            save_as(&s3, &Content { url: link.clone(), name, kind: ContentKind::File, protected: false, page: link, voice_note: false });
+                            save_as(&s3, &Content { url: link.clone(), name, kind: ContentKind::File, protected: false, page: link, voice_note: false, ai_written: None });
                         }
                         Err(e) => {
                             w.set_zip_label("Failed".into());

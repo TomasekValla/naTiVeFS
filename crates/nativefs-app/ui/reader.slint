@@ -210,6 +210,8 @@ export component ReaderWindow inherits Window {
     in property <length> base-size: 16px;
     in-out property <bool> light <=> RP.light;
     in property <bool> markdown;
+    // "Written with AI": the note the web reader page shows above the text ("" = none)
+    in property <string> ai-note;
     // "Loading…" / an error, shown instead of the content
     in property <string> status;
     in property <bool> status-error;
@@ -229,7 +231,7 @@ export component ReaderWindow inherits Window {
     out property <length> view-top: root.scroll-pos;
     out property <length> view-height: root.view-h;
     out property <length> column-w: root.col-w;
-    out property <length> page-pad: root.pad-y;
+    out property <length> page-pad: root.top-pad;
     // big documents: the height of the runs not drawn above and below the drawn ones
     in property <length> virt-above;
     in property <length> virt-below;
@@ -263,12 +265,15 @@ export component ReaderWindow inherits Window {
     property <length> pad-x: root.narrow ? 16px : (root.markdown ? 24px : 20px);
     property <length> pad-y: root.narrow ? 24px : 40px;
     property <length> col-w: min(root.markdown ? 860px : 820px, root.width) - 2 * root.pad-x;
+    // the AI note sits above the text: the text starts lower by its height
+    property <length> note-h: root.ai-note != "" && root.status == "" ? note-text.preferred-height + 20px + 16px : 0px;
+    property <length> top-pad: root.pad-y + root.note-h;
     property <length> bar-h: root.compact-bar ? 69px : 58px;
     property <length> find-h: root.find-open ? 44px : 0px;
 
     // ── scrolling ──────────────────────────────────────────────────────
     property <length> view-h: root.height - root.bar-h - root.find-h;
-    property <length> content-h: body.preferred-height + 2 * root.pad-y;
+    property <length> content-h: body.preferred-height + root.top-pad + root.pad-y;
     property <length> max-scroll: max(0px, root.content-h - root.view-h);
     out property <bool> can-scroll: root.max-scroll > 0px;
     property <length> scroll-target: 0px;
@@ -289,7 +294,7 @@ export component ReaderWindow inherits Window {
     }
     // bring a block into view (search): `y` is its position inside the column
     function reveal(y: length, h: length) {
-        let top = y + root.pad-y;
+        let top = y + root.top-pad;
         if (top < root.scroll-pos + 20px || top + h > root.scroll-pos + root.view-h - 20px) {
             root.scroll-to(top - root.view-h / 3, true);
         }
@@ -355,10 +360,31 @@ export component ReaderWindow inherits Window {
                     background: @linear-gradient(90deg, RP.accent 0%, RP.accent2 100%);
                 }
             }
+            // .ai-note: amber box, 10 px radius, 10 x 14 px padding, 14 px text
+            Rectangle {
+                visible: root.note-h > 0px;
+                x: (parent.width - root.col-w) / 2;
+                y: root.pad-y - root.scroll-pos;
+                width: root.col-w;
+                height: root.note-h - 16px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: #ffbe4673;
+                background: #ffbe461a;
+                note-text := Text {
+                    x: 14px;
+                    y: 10px;
+                    width: parent.width - 28px;
+                    text: root.ai-note;
+                    font-size: 14px;
+                    color: RP.fg;
+                    wrap: word-wrap;
+                }
+            }
             body := VerticalLayout {
                 visible: root.status == "";
                 x: (parent.width - root.col-w) / 2;
-                y: root.pad-y - root.scroll-pos;
+                y: root.top-pad - root.scroll-pos;
                 width: root.col-w;
                 // a short document keeps its spacing (without this the blocks share the window's height)
                 height: self.preferred-height;

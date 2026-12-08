@@ -37,6 +37,33 @@ pub struct Content {
     pub page: String,
     /// An audio player page of a voice note (recorded with the app's voice recorder).
     pub voice_note: bool,
+    /// The uploader declared the text as written with generative AI (the reader page carries the note).
+    pub ai_written: Option<AiWritten>,
+}
+
+/// "Written with AI" on a text / Markdown upload (the web's `aiGenerated`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiWritten {
+    Partly,
+    Fully,
+}
+
+impl AiWritten {
+    /// The reader's note, worded like the web reader page.
+    pub fn note(self) -> &'static str {
+        match self {
+            AiWritten::Partly => "The author declared that parts of this text were written with generative AI. Verify the facts and do not rely on this document too much.",
+            AiWritten::Fully => "The author declared that this text was written with generative AI. Verify the facts and do not rely on this document too much.",
+        }
+    }
+
+    /// From a reader page: its `ai-note` element.
+    pub fn from_page(html: &str) -> Option<AiWritten> {
+        let at = html.find("class=\"ai-note\"")?;
+        let rest = &html[at..];
+        let end = rest.find("</div>").unwrap_or(rest.len());
+        Some(if rest[..end].contains("this text was written") { AiWritten::Fully } else { AiWritten::Partly })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -123,7 +150,7 @@ impl Content {
     pub fn local(path: &Path) -> Option<Content> {
         let url = Url::from_file_path(path).ok()?;
         let name = path.file_name()?.to_string_lossy().into_owned();
-        Some(Content { url: url.to_string(), kind: kind_from_name(&name), name, protected: false, page: String::new(), voice_note: false })
+        Some(Content { url: url.to_string(), kind: kind_from_name(&name), name, protected: false, page: String::new(), voice_note: false, ai_written: None })
     }
 
     /// The path of a local file (`Content::local`), `None` for a TVFS file.
@@ -194,6 +221,7 @@ pub fn parse_reader_page(html: &str, page: &str) -> Option<Content> {
         kind: if markdown { ContentKind::Markdown } else { ContentKind::Text },
         page: page.to_owned(),
         voice_note: false,
+        ai_written: AiWritten::from_page(html),
     })
 }
 
@@ -231,7 +259,7 @@ pub fn parse_audio_page(html: &str, page: &str) -> Option<Content> {
     let data = parse_audio_data(html)?;
     let (url, voice_note) = (data.audio_url, data.voice_note);
     let name = page_title(html).map(|t| t.0).unwrap_or_else(|| last_segment(&url));
-    Some(Content { protected: url.contains("/api/protected/"), url, name, kind: ContentKind::Audio, page: page.to_owned(), voice_note })
+    Some(Content { protected: url.contains("/api/protected/"), url, name, kind: ContentKind::Audio, page: page.to_owned(), voice_note, ai_written: None })
 }
 
 /// Text between `<p class="{class}">` and `</p>` with the HTML entities undone.
@@ -263,7 +291,7 @@ pub fn parse_batch_page(html: &str) -> Option<BatchPage> {
 }
 
 fn file_content(url: &Url, page: &str, protected: bool, name: String) -> Content {
-    Content { url: url.to_string(), kind: kind_from_name(&name), name, protected, page: page.to_owned(), voice_note: false }
+    Content { url: url.to_string(), kind: kind_from_name(&name), name, protected, page: page.to_owned(), voice_note: false, ai_written: None }
 }
 
 /// Work out what `link` shows. Pages are downloaded (with the session cookie) and read.
@@ -357,7 +385,7 @@ impl ShareMeta {
     pub fn content(&self, base: &Url, file: &ShareFile) -> Content {
         let url = base.join(&format!("api/protected/{}/file/{}", crate::client::path_segment(&self.id), file.index)).map(|u| u.to_string()).unwrap_or_default();
         let name = last_segment(&file.relative_path);
-        Content { kind: kind_from_name(&name), name, protected: true, page: url.clone(), url, voice_note: false }
+        Content { kind: kind_from_name(&name), name, protected: true, page: url.clone(), url, voice_note: false, ai_written: None }
     }
 }
 
@@ -522,4 +550,14 @@ var TRACK_BPM = 120;
         assert_eq!(c.kind, ContentKind::Video);
         assert!(c.protected);
     }
+    #[test]
+    fn ai_note_from_reader_pages() {
+        // the server's aiNoteHtml output (upload.js) for both levels, and a page without it
+        let note = |what: &str| format!("<body><div class=\"ai-note\" role=\"note\" style=\"padding:10px\">&#129302; The author declared that {what} with generative AI. Verify the facts and do not rely on this document too much.</div><main>text about this text was written</main>");
+        assert_eq!(AiWritten::from_page(&note("parts of this text were written")), Some(AiWritten::Partly));
+        assert_eq!(AiWritten::from_page(&note("this text was written")), Some(AiWritten::Fully));
+        assert_eq!(AiWritten::from_page("<body><main>this text was written</main></body>"), None);
+        assert!(AiWritten::Partly.note().contains("parts of this text"));
+    }
+
 }
