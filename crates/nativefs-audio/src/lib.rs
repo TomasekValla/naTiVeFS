@@ -5,6 +5,8 @@ pub mod analysis;
 pub mod decode;
 pub mod dsp;
 pub mod engine;
+pub mod export;
+pub mod flac;
 pub mod output;
 pub mod remote;
 pub mod ring;

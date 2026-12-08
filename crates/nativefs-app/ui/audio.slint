@@ -207,6 +207,41 @@ component SmallChip inherits Rectangle {
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
 }
 
+// .export-link: quiet on purpose, a text link under the chips; teal while it works
+component ExportLink inherits Rectangle {
+    in property <string> label;
+    in property <bool> busy;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 20px;
+    width: lbl.preferred-width + 12px;
+    lbl := Text {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        font-family: "JetBrains Mono";
+        font-size: 10.56px;
+        font-weight: 500;
+        color: root.busy ? #2fffc4 : (ta.has-hover && root.enabled ? #ffffff : #9aa6bd);
+        opacity: root.busy || (ta.has-hover && root.enabled) ? 1 : (root.enabled ? 0.7 : 0.35);
+        animate color, opacity { duration: Motion.fast; }
+    }
+    // underline on hover (text-underline-offset 3px)
+    Rectangle {
+        x: lbl.x;
+        y: lbl.y + lbl.height + 1px;
+        width: lbl.width;
+        height: 1px;
+        background: lbl.color;
+        opacity: ta.has-hover && root.enabled && !root.busy ? 1 : 0;
+        animate opacity { duration: Motion.fast; }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled && !root.busy ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.enabled && !root.busy { root.clicked(); } }
+    }
+}
+
 // .seek: 6 px track, gradient fill up to the position, 16 px white thumb with a teal ring
 component SeekBar inherits Rectangle {
     in property <float> value;
@@ -988,6 +1023,10 @@ export component AudioWindow inherits Window {
     callback toggle-loop();
     callback toggle-vis();
     callback download();
+    // "Export with these settings (FLAC)"
+    in property <string> export-label: "Export with these settings (FLAC)";
+    in property <bool> export-busy;
+    callback export();
     callback open-eq();
     callback toggle-norm();
     callback toggle-bit-perfect();
@@ -1414,6 +1453,16 @@ export component AudioWindow inherits Window {
                         label: root.bit-perfect-mode ? "Bit-perfect: On" : "Bit-perfect: Off";
                         highlight: root.bit-perfect-mode;
                         clicked => { root.toggle-bit-perfect(); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    ExportLink {
+                        label: root.export-label;
+                        busy: root.export-busy;
+                        // Bit-perfect plays the file untouched, so there are no settings to export
+                        enabled: !root.bit-perfect-mode && root.ready;
+                        clicked => { root.export(); }
                     }
                 }
                 // ── native: where the sound goes ──

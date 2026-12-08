@@ -69,6 +69,12 @@ impl Stereo {
         self.rot_rate = 0.05 + 0.3 * (rotate_pct / 100.0).powf(1.5);
     }
 
+    /// Width and 8D depth at their targets at once.
+    pub fn jump(&mut self) {
+        self.width = self.target_width;
+        self.depth = self.target_depth;
+    }
+
     /// Neutral and settled: the output equals the input.
     pub fn idle(&self) -> bool {
         self.target_width == 1.0 && self.target_depth == 0.0 && (self.width - 1.0).abs() < 1e-6 && self.depth < 1e-6

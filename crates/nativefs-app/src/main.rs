@@ -1876,7 +1876,7 @@ fn apply_demo(ui: &MainWindow) {
     }
     // `NATIVEFS_UPLOAD_DEMO=<n>` shows the upload progress with n made-up files
     if let Some(n) = crate::debug::var("NATIVEFS_UPLOAD_DEMO").and_then(|v| v.parse::<usize>().ok()) {
-        upload_ui::demo_progress(&ui, n);
+        upload_ui::demo_progress(ui, n);
     }
     // `NATIVEFS_MODE=files|folders|create|text` opens that upload mode
     if let Some(m) = crate::debug::var("NATIVEFS_MODE") {
@@ -1893,29 +1893,8 @@ fn apply_demo(ui: &MainWindow) {
             }
         });
     }
-    // `NATIVEFS_SNAPSHOT=<file.png>[,<ms>]` saves what the main window shows after <ms> (default 2500) as a PNG:
-    // screenshots of the app's own window only, without capturing the screen
-    if let Some(v) = crate::debug::var("NATIVEFS_SNAPSHOT") {
-        let (file, ms) = match v.rsplit_once(',') {
-            Some((f, ms)) if ms.parse::<u64>().is_ok() => (f.to_owned(), ms.parse().unwrap_or(2500)),
-            _ => (v.clone(), 2500),
-        };
-        let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(ms), move || {
-            let Some(ui) = weak.upgrade() else { return };
-            match ui.window().take_snapshot() {
-                Ok(buf) => {
-                    let img = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec());
-                    match img.map(|i| i.save(&file)) {
-                        Some(Ok(())) => eprintln!("snapshot saved: {file}"),
-                        Some(Err(e)) => eprintln!("snapshot failed: {e}"),
-                        None => eprintln!("snapshot failed: bad buffer"),
-                    }
-                }
-                Err(e) => eprintln!("snapshot failed: {e}"),
-            }
-        });
-    }
+    // `NATIVEFS_SNAPSHOT=<file.png>[,<ms>][;...]` saves what the main window shows as PNGs
+    crate::debug::snapshots(ui, "NATIVEFS_SNAPSHOT");
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

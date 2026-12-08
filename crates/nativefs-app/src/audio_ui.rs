@@ -150,6 +150,8 @@ struct State {
     cursor: Option<(f32, f32)>,
     /// The system media overlay / media keys (Windows SMTC).
     media: Option<crate::media_keys::Session>,
+    /// A running FLAC export: set to stop it (window closed).
+    export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 thread_local! {
@@ -233,6 +235,7 @@ fn open_source(shared: &Arc<Shared>, source: Source) {
         vis_last: None,
         cursor: None,
         media: None,
+        export_cancel: None,
     }));
     crate::audio_eq::show_static(&w);
     w.set_presets_open(shared.config.lock().unwrap().audio_presets_open);
@@ -297,6 +300,9 @@ fn open_source(shared: &Arc<Shared>, source: Source) {
                     let mut sb = s.borrow_mut();
                     sb.timer = None;
                     sb.spec_timer = None;
+                    if let Some(c) = sb.export_cancel.take() {
+                        c.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     // dropping the player stops playback and releases the device
                     sb.player = None;
                 }
@@ -308,6 +314,8 @@ fn open_source(shared: &Arc<Shared>, source: Source) {
         });
     }
     windows::place(w.window());
+    // `NATIVEFS_AUDIO_SNAPSHOT=<file.png>[,<ms>][;...]`: PNGs of the player window
+    crate::debug::snapshots(&w, "NATIVEFS_AUDIO_SNAPSHOT");
     let _ = w.show();
     windows::raise(&w);
     // media keys and the system media overlay (needs the native window, so after show)
@@ -538,6 +546,23 @@ fn loaded(state: &Rc<RefCell<State>>, result: Result<Loaded, String>) {
         }
     }
     update_fidelity(state);
+    // debug builds: `NATIVEFS_AUDIO_EXPORT=<file.flac>[,<preset>]` applies a sound preset and exports without the dialog
+    if let Some(v) = crate::debug::var("NATIVEFS_AUDIO_EXPORT") {
+        let (file, preset) = match v.split_once(',') {
+            Some((f, p)) => (f.to_string(), p.parse::<usize>().ok()),
+            None => (v.clone(), None),
+        };
+        if let Some(p) = preset.filter(|p| *p < crate::audio_controls::PRESETS.len()) {
+            apply_preset(state, p);
+        }
+        let sw = Rc::downgrade(state);
+        // after the preset's 520 ms glide
+        slint::Timer::single_shot(Duration::from_millis(900), move || {
+            if let Some(s) = sw.upgrade() {
+                export(&s, Some(PathBuf::from(&file)));
+            }
+        });
+    }
 }
 
 /// The selected device has no hardware volume and exclusive mode is on.
@@ -650,6 +675,156 @@ fn tick(state: &Rc<RefCell<State>>) {
             }
         }
     }
+}
+
+const EXPORT_LABEL: &str = "Export with these settings (FLAC)";
+
+/// "Export with these settings (FLAC)": the web player's export, natively. Asks where to save, waits until a
+/// TVFS track is fully downloaded (shared with playback, nothing is downloaded twice), then renders and encodes
+/// on a background thread straight into the file (`nativefs_audio::export`).
+/// `to`: save there without asking (debug switch `NATIVEFS_AUDIO_EXPORT`).
+fn export(state: &Rc<RefCell<State>>, to: Option<PathBuf>) {
+    let sb = state.borrow();
+    if sb.export_cancel.is_some() || sb.player.is_none() {
+        return;
+    }
+    let params = nativefs_audio::export::export_params(&effective_params(&sb));
+    let name = sb.source.name();
+    let stem = std::path::Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "track".into());
+    let ext = std::path::Path::new(&name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    let source: Result<PathBuf, RemoteHandle> = match &sb.source {
+        Source::Local(p) => Ok(p.clone()),
+        Source::Remote(_) => match sb.remote.clone() {
+            Some(h) => Err(h),
+            None => return,
+        },
+    };
+    use crate::files_ui::DialogParent;
+    let dialog = sb
+        .window
+        .window()
+        .with_winit_window_parent(rfd::AsyncFileDialog::new())
+        .set_file_name(format!("{stem} (TVFS edit).flac"))
+        .add_filter("FLAC", &["flac"])
+        .set_directory(crate::files_ui::download_dir());
+    let sw = Rc::downgrade(state);
+    let weak = sb.window.as_weak();
+    drop(sb);
+    let _ = slint::spawn_local(async move {
+        let dest = match to {
+            Some(p) => p,
+            None => match dialog.save_file().await {
+                Some(h) => h.path().to_path_buf(),
+                None => return,
+            },
+        };
+        let Some(s) = sw.upgrade() else { return };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let mut sb = s.borrow_mut();
+            if sb.export_cancel.is_some() {
+                return;
+            }
+            sb.export_cancel = Some(cancel.clone());
+            sb.window.set_export_busy(true);
+            sb.window.set_export_label("Preparing (0%)…".into());
+        }
+        let label = {
+            let weak = weak.clone();
+            move |t: String| {
+                let _ = weak.upgrade_in_event_loop(move |w| w.set_export_label(t.into()));
+            }
+        };
+        let weak2 = weak.clone();
+        std::thread::Builder::new()
+            .name("audio-export".into())
+            .spawn(move || {
+                let result = run_export(source, ext, &params, &dest, &cancel, &label);
+                let _ = weak2.upgrade_in_event_loop(move |w| {
+                    if let Some(s) = find(&w) {
+                        s.borrow_mut().export_cancel = None;
+                    }
+                    let wait = match &result {
+                        Ok(()) => {
+                            w.set_export_label("Saved \u{2713}".into());
+                            2500
+                        }
+                        Err(e) if e == "cancelled" => 0,
+                        Err(e) => {
+                            w.set_export_label(format!("Export failed: {e}").into());
+                            5000
+                        }
+                    };
+                    let weak = w.as_weak();
+                    slint::Timer::single_shot(Duration::from_millis(wait), move || {
+                        if let Some(w) = weak.upgrade() {
+                            w.set_export_busy(false);
+                            w.set_export_label(EXPORT_LABEL.into());
+                        }
+                    });
+                });
+            })
+            .ok();
+    });
+}
+
+/// The export thread: source -> `<dest>.part` -> `dest`. The partial file is removed on any failure.
+fn run_export(
+    source: Result<PathBuf, RemoteHandle>,
+    ext: Option<String>,
+    params: &nativefs_audio::dsp::Params,
+    dest: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    label: &dyn Fn(String),
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let dec = match source {
+        Ok(path) => Decoder::open_path(&path).map_err(|e| e.to_string())?,
+        Err(handle) => {
+            // like the web: the whole original first, then the render
+            let mut last = -1;
+            while !handle.complete() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("cancelled".into());
+                }
+                let pct = (handle.fraction() * 100.0) as i32;
+                if pct != last {
+                    last = pct;
+                    label(format!("Downloading the track ({pct}%)…"));
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            let reader = handle.reader().ok_or("the track was closed")?;
+            Decoder::open(Box::new(reader), ext.as_deref()).map_err(|e| e.to_string())?
+        }
+    };
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let result = (|| {
+        let file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut last = -1;
+        let mut progress = |f: f64| {
+            let pct = (f * 100.0) as i32;
+            if pct != last {
+                last = pct;
+                label(format!("Preparing ({pct}%)…"));
+            }
+        };
+        let (w, _) = nativefs_audio::export::render(dec, params, std::io::BufWriter::new(file), cancel, &mut progress).map_err(|e| match e {
+            nativefs_audio::Error::Io(m) if m == "cancelled" => m,
+            e => e.to_string(),
+        })?;
+        label("Saving…".into());
+        let file = w.into_inner().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        std::fs::rename(&part, dest).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
 }
 
 /// What the engine should do with the samples: the sound controls plus normalization, or nothing
@@ -1493,6 +1668,7 @@ fn wire(w: &AudioWindow, state: &Rc<RefCell<State>>) {
             },
         }
     });
+    on!(on_export, |s| { export(s, None); });
     on!(on_tour_end, |s, remember| {
         if remember {
             save_config(s, |c| c.audio_tour_done = true);

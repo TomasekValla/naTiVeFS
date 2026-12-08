@@ -148,7 +148,7 @@ pub fn save_bytes(name: &str, bytes: Vec<u8>, done: impl Fn(&str) + 'static) {
     });
 }
 
-fn download_dir() -> PathBuf {
+pub(crate) fn download_dir() -> PathBuf {
     directories::UserDirs::new()
         .and_then(|u| u.download_dir().map(Path::to_path_buf))
         .or_else(|| directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()))
@@ -562,7 +562,7 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// rfd dialogs parented to a Slint window.
-trait DialogParent {
+pub(crate) trait DialogParent {
     fn with_winit_window_parent(&self, d: rfd::AsyncFileDialog) -> rfd::AsyncFileDialog;
 }
 

@@ -253,6 +253,13 @@ impl GlideFilter {
         }
     }
 
+    fn jump(&mut self) {
+        self.freq.jump();
+        self.q.jump();
+        self.gain.jump();
+        self.coefs = Coefs::new(self.kind, self.freq.value(), self.q.value(), self.gain.value(), self.rate);
+    }
+
     fn moving(&self) -> bool {
         !(self.freq.settled() && self.q.settled() && self.gain.settled())
     }
@@ -434,6 +441,30 @@ impl Chain {
             self.mix.jump();
         }
         self.space.set_room(p.room, true);
+    }
+
+    /// Every control at its target at once, no glides (the export renders with the final values from
+    /// the first sample, like the web's offline render).
+    pub fn settle(&mut self) {
+        for f in self.eq.iter_mut() {
+            f.jump();
+        }
+        self.dj_lp.jump();
+        self.dj_hp.jump();
+        self.dj_dry.jump();
+        self.dj_wet.jump();
+        self.stereo.jump();
+        self.space.set_room(self.params.room, true);
+        self.space.jump();
+        self.norm.jump();
+        self.volume.jump();
+        self.drive.jump();
+        self.mix.jump();
+    }
+
+    /// Output frames that come out before the first input frame (the limiter's look-ahead).
+    pub fn latency(&self) -> usize {
+        if self.active { self.limiter.look } else { 0 }
     }
 
     /// Nothing is being changed: the caller passes the samples through untouched.

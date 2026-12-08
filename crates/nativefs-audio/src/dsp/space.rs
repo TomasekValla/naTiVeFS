@@ -245,6 +245,8 @@ impl Space {
             return;
         }
         if instant {
+            // a change still waiting would otherwise swap in another impulse 140 ms later
+            self.pending_room = None;
             self.swap_impulse(room, true);
         } else {
             self.pending_room = Some((room, (self.rate * 0.14) as usize));
@@ -264,6 +266,19 @@ impl Space {
         }
         self.active = next;
         self.room = room;
+    }
+
+    /// Every send, gain and time at its target at once.
+    pub fn jump(&mut self) {
+        self.rev_send.jump();
+        for g in self.conv_gain.iter_mut() {
+            g.jump();
+        }
+        self.echo_send.jump();
+        self.delay_time.jump();
+        self.feedback.jump();
+        self.dry.jump();
+        self.echo_return.jump();
     }
 
     /// Nothing audible comes out of the reverb / echo paths and the dry gain is 1.

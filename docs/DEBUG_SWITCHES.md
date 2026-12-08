@@ -24,7 +24,8 @@ Debug builds only:
 | `NATIVEFS_SCROLL=<px>` | Scrolls the main page (screenshots of its lower parts). |
 | `NATIVEFS_MODE=files\|folders\|create\|text` | Opens that upload mode of the main window. |
 | `NATIVEFS_UPLOAD_DEMO=<n>` | Shows the upload progress card with `n` made-up files, one finishing every 700 ms (no server). |
-| `NATIVEFS_SNAPSHOT=<file.png>[,<ms>]` | Saves the main window as a PNG after `<ms>` (default 2500): screenshots of the app window itself, without capturing the screen. |
+| `NATIVEFS_SNAPSHOT=<file.png>[,<ms>][;...]` | Saves the main window as a PNG after `<ms>` (default 2500): screenshots of the app window itself, without capturing the screen. Several `;`-separated shots are taken in turn. |
+| `NATIVEFS_AUDIO_SNAPSHOT=<file.png>[,<ms>][;...]` | The same for the audio player window. |
 | `NATIVEFS_UPDATE_OFFER=1` | Shows the "restart to update" offer. |
 | `NATIVEFS_NOTIFY_TEST=1` | Shows one "Upload finished" notification at start (registers the Windows toast identity). |
 | `NATIVEFS_STARTUP=a,b` | Sets "Start with the computer" / "Start in the background" (`1` = on). |
@@ -44,6 +45,7 @@ Debug builds only:
 | `NATIVEFS_AUDIO_NOPLAY=1` | Audio windows and the voice player open without starting playback. |
 | `NATIVEFS_AUDIO_EQ=1\|<n>` | Opens the audio player's EQ panel (and applies preset `n`). |
 | `NATIVEFS_AUDIO_TOUR=<step>` | Opens the audio player's tour at that step. |
+| `NATIVEFS_AUDIO_EXPORT=<file.flac>[,<n>]` | When the track is ready, applies sound preset `n` (optional) and runs "Export with these settings (FLAC)" into that file, without the save dialog. |
 | `NATIVEFS_AUDIO_LOG=1` | Logs what the sound controls send to the audio engine. |
 | `NATIVEFS_READER_FIND=<text>` | Opens Find in the reader with that text (`NATIVEFS_READER_FIND_STEP=<n>` steps to the n-th match). |
 | `NATIVEFS_PLAYER_STATS=0..3`, `NATIVEFS_PLAYER_MENU=1..4` | Preset the video player's statistics overlay / menu. |

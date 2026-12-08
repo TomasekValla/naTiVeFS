@@ -38,6 +38,8 @@ struct Cache {
     want: usize,
     error: Option<String>,
     closed: bool,
+    /// Open `RemoteSource`s; the downloader stops when the last one is dropped.
+    readers: usize,
 }
 
 struct Shared {
@@ -76,6 +78,25 @@ impl RemoteHandle {
         self.0.cache.lock().unwrap().chunks.iter().all(Option::is_some)
     }
 
+    /// A second reader over the same pieces (the export reads the track while it plays), or `None`
+    /// once the player's source is gone.
+    pub fn reader(&self) -> Option<RemoteSource> {
+        let mut c = self.0.cache.lock().unwrap();
+        if c.closed {
+            return None;
+        }
+        c.readers += 1;
+        let total = c.total;
+        Some(RemoteSource { shared: self.0.clone(), pos: 0, total })
+    }
+
+    /// Downloaded share of the file, 0..1.
+    pub fn fraction(&self) -> f64 {
+        let c = self.0.cache.lock().unwrap();
+        let have: u64 = c.chunks.iter().flatten().map(|ch| ch.len() as u64).sum();
+        if c.total == 0 { 1.0 } else { have as f64 / c.total as f64 }
+    }
+
     /// The whole file, once it is downloaded (for "Download" without downloading it again).
     pub fn bytes(&self) -> Option<Vec<u8>> {
         let c = self.0.cache.lock().unwrap();
@@ -90,8 +111,11 @@ impl RemoteHandle {
 impl Drop for RemoteSource {
     fn drop(&mut self) {
         let mut c = self.shared.cache.lock().unwrap();
-        c.closed = true;
-        self.shared.cond.notify_all();
+        c.readers = c.readers.saturating_sub(1);
+        if c.readers == 0 {
+            c.closed = true;
+            self.shared.cond.notify_all();
+        }
     }
 }
 
@@ -112,7 +136,7 @@ impl RemoteSource {
         let n = total.div_ceil(CHUNK) as usize;
         let mut chunks: Vec<Option<Arc<[u8]>>> = vec![None; n];
         store(&mut chunks, &first);
-        let shared = Arc::new(Shared { cache: Mutex::new(Cache { chunks, total, want: 0, error: None, closed: false }), cond: Condvar::new() });
+        let shared = Arc::new(Shared { cache: Mutex::new(Cache { chunks, total, want: 0, error: None, closed: false, readers: 1 }), cond: Condvar::new() });
         let sh = shared.clone();
         std::thread::Builder::new().name("audio-download".into()).spawn(move || download(sh, fetch)).map_err(|e| e.to_string())?;
         Ok((RemoteSource { shared: shared.clone(), pos: 0, total }, RemoteHandle(shared)))
@@ -288,6 +312,25 @@ mod tests {
                 assert_eq!(calls.load(Ordering::Relaxed), 1, "a 200 answer already holds the whole file");
             }
         }
+    }
+
+    #[test]
+    fn a_second_reader_shares_the_pieces() {
+        let body: Vec<u8> = (0..(CHUNK as usize * 3 + 77)).map(|i| (i % 253) as u8).collect();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (src, handle) = RemoteSource::open(serve(body.clone(), calls.clone(), true)).unwrap();
+        let mut second = handle.reader().unwrap();
+        let mut all = Vec::new();
+        second.read_to_end(&mut all).unwrap();
+        assert_eq!(all, body);
+        assert_eq!(handle.fraction(), 1.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 4, "every piece downloaded once");
+        // the player's source stays usable after the second reader is gone
+        drop(second);
+        assert!(!handle.0.cache.lock().unwrap().closed);
+        drop(src);
+        assert!(handle.0.cache.lock().unwrap().closed);
+        assert!(handle.reader().is_none());
     }
 
     #[test]
