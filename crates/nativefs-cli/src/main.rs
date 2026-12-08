@@ -4,6 +4,7 @@ mod agent;
 mod args;
 mod common;
 mod confirm;
+mod download;
 mod expiry;
 mod links;
 mod settings;

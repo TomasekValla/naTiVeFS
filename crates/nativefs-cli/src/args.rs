@@ -36,6 +36,31 @@ pub struct AgentArgs {
     pub delete: Option<String>,
     /// Allow `--delete` for an id that is not among the recent uploads.
     pub force_unknown_id: bool,
+    /// Download this TVFS link (with the saved login) instead of uploading.
+    pub download: Option<String>,
+    /// Folder for `--download` (default: the current folder).
+    pub out: Option<PathBuf>,
+}
+
+impl AgentArgs {
+    /// Agent arguments with every option at its default (upload of no files).
+    fn base(json: bool, confirm: Option<String>) -> Self {
+        AgentArgs {
+            paths: Vec::new(),
+            expire_min: tvfs_core::DEFAULT_EXPIRATION_MIN,
+            json,
+            confirm,
+            anonymize: false,
+            users_only: None,
+            skip_unsupported: false,
+            include_hidden: false,
+            voice_note: false,
+            delete: None,
+            force_unknown_id: false,
+            download: None,
+            out: None,
+        }
+    }
 }
 
 pub const HELP: &str = "\
@@ -49,7 +74,8 @@ For AI agents (never opens the interface; needs an existing login). Every upload
 steps: the first prints what will happen plus a one-time code, the second repeats the command with --confirm <CODE>.
   naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <path> [<path>...] [options] [--json]
   naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <path> ... [options] --confirm <CODE>
-  naTiVeFS-cli --direct-no-cli-ui --delete <file_id> [--force-unknown-id] [--json]    (then again with --confirm <CODE>)
+  naTiVeFS-cli --direct-no-cli-ui --delete <id> [--force-unknown-id] [--json]    (then again with --confirm <CODE>)
+  naTiVeFS-cli --direct-no-cli-ui --download <link> [--out <folder>] [--json]       (one step, nothing is uploaded)
 
 Upload options:
   --expire <time>     5m 30m 1h 6h 12h 1d 2d 3d 5d 7d 10d 14d (default 7d)
@@ -64,7 +90,11 @@ Upload options:
   --ai-help           onboarding text for AI agents (alias: help ai)
   --                  everything after it is a file or folder path (for names that start with a dash)
 
---delete: --force-unknown-id allows an id that is not among the recent uploads (otherwise it is refused).
+--delete: the id of an upload or of a TVFS Users Only share (both are printed as `id:` after an upload).
+  --force-unknown-id allows an id that is neither among the recent uploads nor one of your shares.
+--download: saves the file(s) behind a TVFS link with the saved login: a direct link, a reader / player page, a
+  batch page or a TVFS Users Only share (all its files, in their folders). --out <folder> (created if missing,
+  default: the current folder). Existing files are never overwritten: a new name gets \" (1)\", \" (2)\", ...
 The confirmation code is bound to the exact files (paths, sizes, modification times), the options and the logged-in
 account. stdin is not supported: write the content to a temporary file first.
 
@@ -106,6 +136,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     let (mut anonymize, mut users_only, mut public, mut skip_unsupported) = (false, false, false, false);
     let (mut include_hidden, mut voice_note, mut force_unknown_id) = (false, false, false);
     let mut delete: Option<String> = None;
+    let mut download: Option<String> = None;
+    let mut out: Option<String> = None;
     let mut i = 0;
     while i < argv.len() {
         let a = argv[i].clone();
@@ -148,6 +180,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
                 let v = value("a file id", &mut i)?;
                 once(&mut delete, "--delete", v)?;
             }
+            "--download" => {
+                let v = value("a TVFS link", &mut i)?;
+                once(&mut download, "--download", v)?;
+            }
+            "--out" => {
+                let v = value("a folder", &mut i)?;
+                once(&mut out, "--out", v)?;
+            }
             "--choose-file-directly" => {
                 choose = true;
                 if let Some(v) = inline {
@@ -184,7 +224,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
         return Err("--users-only and --public exclude each other".into());
     }
     let upload_only = anonymize || users_only || public || skip_unsupported || include_hidden || voice_note || expire.is_some();
-    if direct || choose || upload_only || confirm.is_some() || json || delete.is_some() || force_unknown_id {
+    if direct || choose || upload_only || confirm.is_some() || json || delete.is_some() || force_unknown_id || download.is_some() || out.is_some() {
         if !direct {
             return Err("these options need --direct-no-cli-ui (the AI agent mode)".into());
         }
@@ -193,6 +233,22 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
         }
         if let Some(first) = positional.first() {
             return Err(format!("unexpected argument \"{}\": in the agent mode, list files after --choose-file-directly", first.display()));
+        }
+        if let Some(link) = download {
+            if choose || delete.is_some() {
+                return Err("--download cannot be combined with --choose-file-directly or --delete".into());
+            }
+            if upload_only || confirm.is_some() || force_unknown_id {
+                return Err("--download takes only --out and --json (it uploads nothing and needs no --confirm)".into());
+            }
+            let link = link.trim().to_owned();
+            if link.is_empty() {
+                return Err("--download needs a TVFS link".into());
+            }
+            return Ok(Command::Agent(AgentArgs { download: Some(link), out: out.map(PathBuf::from), ..AgentArgs::base(json, None) }));
+        }
+        if out.is_some() {
+            return Err("--out only goes with --download".into());
         }
         if let Some(id) = delete {
             if choose {
@@ -205,19 +261,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
             if id.is_empty() {
                 return Err("--delete needs a file id".into());
             }
-            return Ok(Command::Agent(AgentArgs {
-                paths,
-                expire_min: tvfs_core::DEFAULT_EXPIRATION_MIN,
-                json,
-                confirm,
-                anonymize: false,
-                users_only: None,
-                skip_unsupported: false,
-                include_hidden: false,
-                voice_note: false,
-                delete: Some(id),
-                force_unknown_id,
-            }));
+            return Ok(Command::Agent(AgentArgs { paths, delete: Some(id), force_unknown_id, ..AgentArgs::base(json, confirm) }));
         }
         if force_unknown_id {
             return Err("--force-unknown-id only goes with --delete".into());
@@ -242,15 +286,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
         return Ok(Command::Agent(AgentArgs {
             paths,
             expire_min,
-            json,
-            confirm,
             anonymize,
             users_only,
             skip_unsupported,
             include_hidden,
             voice_note,
-            delete: None,
-            force_unknown_id: false,
+            ..AgentArgs::base(json, confirm)
         }));
     }
     Ok(Command::Tui { theme, paths: positional })
@@ -348,6 +389,22 @@ mod tests {
     }
 
     #[test]
+    fn download_forms_and_errors() {
+        let a = agent("--direct-no-cli-ui --download https://tvfs.tomasekvalla.cz/files/protected/pages/ab.html --out dl --json");
+        assert_eq!(a.download.as_deref(), Some("https://tvfs.tomasekvalla.cz/files/protected/pages/ab.html"));
+        assert_eq!((a.out, a.json, a.paths.len(), a.delete), (Some(PathBuf::from("dl")), true, 0, None));
+        assert_eq!(agent("--direct-no-cli-ui --download=https://x/f").out, None);
+        assert!(p("--download https://x/f").is_err());
+        assert!(p("--direct-no-cli-ui --download").is_err());
+        assert!(p("--direct-no-cli-ui --download https://x/f --confirm ABCD").is_err());
+        assert!(p("--direct-no-cli-ui --download https://x/f --delete abc").is_err());
+        assert!(p("--direct-no-cli-ui --download https://x/f --choose-file-directly a").is_err());
+        assert!(p("--direct-no-cli-ui --download https://x/f --expire 1d").is_err());
+        assert!(p("--direct-no-cli-ui --choose-file-directly a --out dl").is_err());
+        assert!(p("--direct-no-cli-ui --download a --download b").is_err());
+    }
+
+    #[test]
     fn plain_paths_open_the_interface() {
         let Command::Tui { theme, paths } = p("a.txt b.png").unwrap() else { panic!() };
         assert_eq!((theme, paths), (None, vec![PathBuf::from("a.txt"), PathBuf::from("b.png")]));
@@ -390,7 +447,7 @@ mod tests {
     fn every_flag_is_in_both_help_texts() {
         for flag in [
             "--direct-no-cli-ui", "--choose-file-directly", "--expire", "--anonymize", "--users-only", "--public", "--skip-unsupported", "--include-hidden",
-            "--voice-note", "--json", "--confirm", "--delete", "--force-unknown-id", "--ai-help", "--theme",
+            "--voice-note", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--ai-help", "--theme",
         ] {
             assert!(HELP.contains(flag), "HELP lacks {flag}");
             if flag != "--theme" && flag != "--ai-help" {

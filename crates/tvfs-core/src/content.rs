@@ -80,7 +80,12 @@ pub struct ShareFile {
 #[serde(rename_all = "camelCase")]
 pub struct ShareMeta {
     pub id: String,
+    /// Empty when the server wants a login first (`login_required`).
+    #[serde(default)]
     pub files: Vec<ShareFile>,
+    /// Newer shares list their files only to a logged-in TVFS user; without a login the server says only this.
+    #[serde(default)]
+    pub login_required: bool,
     #[serde(default)]
     pub total_size: u64,
     #[serde(default)]
@@ -335,11 +340,16 @@ async fn fetch_page(client: &Client, link: &Url) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// `GET /api/protected/<id>/meta` (no login needed; the files themselves need one).
+/// `GET /api/protected/<id>/meta`: the file list of a share. Newer shares give it only to a logged-in TVFS user
+/// (`Error::Unauthorized` otherwise); the files themselves always need the login.
 pub async fn share_meta(client: &Client, id: &str) -> Result<ShareMeta> {
     let url = client.base().join(&format!("api/protected/{}/meta", crate::client::path_segment(id)))?;
     let bytes = client.fetch_bytes(url.as_str(), 4 * 1024 * 1024).await?;
-    serde_json::from_slice(&bytes).map_err(|e| Error::Server { status: 0, message: format!("bad share data: {e}") })
+    let meta: ShareMeta = serde_json::from_slice(&bytes).map_err(|e| Error::Server { status: 0, message: format!("bad share data: {e}") })?;
+    if meta.login_required {
+        return Err(Error::Unauthorized);
+    }
+    Ok(meta)
 }
 
 impl ShareMeta {
@@ -491,10 +501,18 @@ var TRACK_BPM = 120;
     }
 
     #[test]
+    fn a_share_that_wants_a_login_parses() {
+        // newer shares tell a visitor without a login only this (no file list)
+        let m: ShareMeta = serde_json::from_str(r#"{"id":"ab12","fileCount":2,"expiresAt":5,"loginRequired":true}"#).unwrap();
+        assert!(m.login_required && m.files.is_empty());
+    }
+
+    #[test]
     fn share_content_link() {
         let meta = ShareMeta {
             id: "ab12".into(),
             files: vec![ShareFile { index: 1, relative_path: "folder/clip.mp4".into(), size: 5, category: None, tool_link: None }],
+            login_required: false,
             total_size: 5,
             expires_at: 0,
         };

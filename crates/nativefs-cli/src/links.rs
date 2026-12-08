@@ -91,6 +91,14 @@ pub fn collect(r: &UploadCompleteResponse, p: Prefs) -> Vec<LinkItem> {
 pub struct FileOut {
     pub name: String,
     pub result: Result<UploadCompleteResponse, String>,
+    /// A file of a TVFS Users Only share: its reader / player page (opens only for logged-in TVFS users).
+    pub tool_page: Option<String>,
+}
+
+impl FileOut {
+    pub fn new(name: impl Into<String>, result: Result<UploadCompleteResponse, String>) -> Self {
+        Self { name: name.into(), result, tool_page: None }
+    }
 }
 
 /// What a finished run produced, independent of single / batch / protected.
@@ -99,8 +107,10 @@ pub struct Finished {
     pub files: Vec<FileOut>,
     pub batch_link: Option<String>,
     pub batch_styled: Option<String>,
-    /// "TVFS Users Only" share link.
+    /// "TVFS Users Only" share link (its landing page: opens only for logged-in TVFS users, not a raw download).
     pub share_link: Option<String>,
+    /// The share's id (what `--delete` takes).
+    pub share_id: Option<String>,
     pub failed: Option<String>,
 }
 
@@ -128,10 +138,12 @@ impl Finished {
             Outcome::Protected(r) => match r {
                 Ok(share) => {
                     out.share_link = Some(share.link.clone());
+                    out.share_id = (!share.share_id.is_empty()).then(|| share.share_id.clone());
                     for (i, (name, size)) in names.iter().enumerate() {
                         let tool = share.files.iter().find(|f| f.index as usize == i).and_then(|f| f.tool_link.clone());
-                        let r = UploadCompleteResponse { link: share.link.clone(), size: *size, filename: name.clone(), md_reader_link: tool, ..Default::default() };
-                        out.files.push(FileOut { name: name.clone(), result: Ok(r) });
+                        // no per-file links: every file sits behind the share's login (the share page, or its reader / player page)
+                        let r = UploadCompleteResponse { size: *size, filename: name.clone(), ..Default::default() };
+                        out.files.push(FileOut { name: name.clone(), result: Ok(r), tool_page: tool.filter(|t| !t.is_empty()) });
                     }
                 }
                 Err(e) => out.failed = Some(e),
@@ -155,7 +167,7 @@ impl Finished {
 }
 
 fn file_out(f: FileResult) -> FileOut {
-    FileOut { name: f.name, result: f.result }
+    FileOut::new(f.name, f.result)
 }
 
 /// Poll `GET /api/upload/styled-link/:id` like the app (once a second, up to ~40 s).

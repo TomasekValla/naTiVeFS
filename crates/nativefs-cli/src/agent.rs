@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tvfs_core::config::Config;
+use tvfs_core::config::{AutoCopy, Config};
 use tvfs_core::models::RecentFiles;
 use tvfs_core::fmt::{fmt_bytes, fmt_speed_mbs, fmt_time};
 use tvfs_core::upload::{protected_limit_message, Control, Run, UploadRequest, PROTECTED_MAX_FILES};
@@ -39,7 +39,7 @@ pub fn notice(count: usize, size: &str, protected: bool) -> String {
     }
 }
 
-fn fail(json_mode: bool, code: i32, status: &str, msg: &str) -> i32 {
+pub(crate) fn fail(json_mode: bool, code: i32, status: &str, msg: &str) -> i32 {
     if json_mode {
         println!("{}", json!({ "status": status, "error": msg }));
     } else {
@@ -68,6 +68,9 @@ pub fn problems_message(problems: &[String]) -> String {
 async fn run_async(a: AgentArgs) -> i32 {
     if let Some(id) = a.delete.clone() {
         return delete_flow(&a, &id).await;
+    }
+    if let Some(link) = a.download.clone() {
+        return crate::download::run(&a, &link).await;
     }
     let (mut files, mut skipped, mut problems) = collect_files_skipping(&a.paths, a.include_hidden);
     if !a.skip_unsupported {
@@ -233,10 +236,34 @@ async fn recent_name(client: &tvfs_core::Client, id: &str) -> Result<Option<Stri
     Ok(rf.files.into_iter().find(|f| f.id == id).map(|f| f.name))
 }
 
-pub fn delete_notice(id: &str, name: Option<&str>) -> String {
-    let what = match name {
-        Some(n) => format!("the uploaded file \"{n}\" (id {id})"),
-        None => format!("the uploaded file with id {id} (name unknown: it is not in the recent uploads; --force-unknown-id was given)"),
+/// What an id names: one of the user's recent uploads, a TVFS Users Only share, or nothing known.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    File(String),
+    /// A share: its file names (shares are not in the recent uploads list; the server checks the owner).
+    Share(Vec<String>),
+    Unknown,
+}
+
+async fn find_target(client: &tvfs_core::Client, id: &str) -> Result<Target, String> {
+    if let Some(name) = recent_name(client, id).await? {
+        return Ok(Target::File(name));
+    }
+    match tvfs_core::content::share_meta(client, id).await {
+        Ok(meta) => Ok(Target::Share(meta.files.iter().map(|f| f.relative_path.clone()).collect())),
+        Err(_) => Ok(Target::Unknown),
+    }
+}
+
+pub fn delete_notice(id: &str, target: &Target) -> String {
+    let what = match target {
+        Target::File(n) => format!("the uploaded file \"{n}\" (id {id})"),
+        Target::Share(names) => {
+            let shown: Vec<_> = names.iter().take(5).map(|n| format!("\"{n}\"")).collect();
+            let more = if names.len() > 5 { format!(" and {} more", names.len() - 5) } else { String::new() };
+            format!("the TVFS Users Only share {id} with {} file(s): {}{more}", names.len(), shown.join(", "))
+        }
+        Target::Unknown => format!("the uploaded file with id {id} (name unknown: it is not in the recent uploads; --force-unknown-id was given)"),
     };
     format!(
         "You are about to PERMANENTLY DELETE {what} from TVFS. Its links stop working and this cannot be undone. A deletion always needs the user's approval: show the user what will be deleted and run the command again with `--confirm <CODE>` only after they said yes to exactly this deletion."
@@ -261,30 +288,31 @@ async fn delete_flow(a: &AgentArgs, id: &str) -> i32 {
         Err(e) => return fail(a.json, EXIT_FAILED, "error", &e.to_string()),
     };
     let binding = confirm::delete_binding(id);
-    let looked_up = recent_name(&client, id).await;
+    let looked_up = find_target(&client, id).await;
     let Some(code) = a.confirm.as_deref() else {
-        // step 1 only goes on for an id the user's own recent list knows (a wrong or injected id is refused)
-        let name = match looked_up {
+        // step 1 only goes on for an id the user's own recent list or a share knows (a wrong or injected id is refused)
+        let target = match looked_up {
             Err(e) => return fail(a.json, EXIT_FAILED, "error", &format!("Could not check the id against your uploads (is TVFS reachable?): {e}")),
-            Ok(None) if !a.force_unknown_id => {
+            Ok(Target::Unknown) if !a.force_unknown_id => {
                 return fail(
                     a.json,
                     EXIT_USAGE,
                     "unknown_id",
-                    &format!("The id {id} is not among your recent uploads, so nothing was prepared. Check the id (the file_id of an upload); if you are sure, add --force-unknown-id."),
+                    &format!("The id {id} is neither among your recent uploads nor a TVFS Users Only share, so nothing was prepared. Check the id (the `id:` printed after an upload); if you are sure, add --force-unknown-id."),
                 )
             }
-            Ok(n) => n,
+            Ok(t) => t,
         };
         let code = match confirm::issue(&dir, &binding, now_ms()) {
             Ok(c) => c,
             Err(e) => return fail(a.json, EXIT_FAILED, "error", &format!("Could not store the confirmation code: {e}")),
         };
-        let note = delete_notice(id, name.as_deref());
+        let note = delete_notice(id, &target);
+        let (kind, name, files) = target_json(&target);
         if a.json {
             println!(
                 "{}",
-                json!({ "status": "confirmation_required", "deleted": false, "file_id": id, "name": name, "notice": note, "confirm_code": code, "code_valid_minutes": 10 })
+                json!({ "status": "confirmation_required", "deleted": false, "file_id": id, "kind": kind, "name": name, "files": files, "notice": note, "confirm_code": code, "code_valid_minutes": 10 })
             );
         } else {
             println!("NOTHING DELETED YET - confirmation required.\n");
@@ -296,18 +324,40 @@ async fn delete_flow(a: &AgentArgs, id: &str) -> i32 {
     if let Err(e) = confirm::consume(&dir, code, &binding, now_ms()) {
         return fail(a.json, EXIT_BAD_CODE, "bad_confirmation", &e.to_string());
     }
-    let name = looked_up.ok().flatten();
-    match client.delete_file(id).await {
+    let target = looked_up.unwrap_or(Target::Unknown);
+    let done = match &target {
+        Target::Share(_) => client.delete_share(id).await,
+        _ => client.delete_file(id).await,
+    };
+    let (kind, name, files) = target_json(&target);
+    match done {
         Ok(()) => {
             if a.json {
-                println!("{}", json!({ "status": "deleted", "deleted": true, "file_id": id, "name": name }));
+                println!("{}", json!({ "status": "deleted", "deleted": true, "file_id": id, "kind": kind, "name": name, "files": files }));
             } else {
-                println!("Deleted {} (id {id}).", name.as_deref().map(|n| format!("\"{n}\"")).unwrap_or_else(|| "the file".into()));
+                let what = match &target {
+                    Target::File(n) => format!("\"{n}\""),
+                    Target::Share(f) => format!("the TVFS Users Only share ({} file(s))", f.len()),
+                    Target::Unknown => "the file".into(),
+                };
+                println!("Deleted {what} (id {id}).");
             }
             EXIT_OK
         }
+        // the server lets only the owner delete a share
+        Err(e) if e.is_auth() && matches!(target, Target::Share(_)) => {
+            fail(a.json, EXIT_FAILED, "failed", "TVFS refused to delete the share: only the account that uploaded it can delete it (or the login expired).")
+        }
         Err(e) if e.is_auth() => fail(a.json, EXIT_NOT_LOGGED_IN, "not_logged_in", NOT_LOGGED_IN),
         Err(e) => fail(a.json, EXIT_FAILED, "failed", &format!("The server did not delete the file: {e}")),
+    }
+}
+
+fn target_json(t: &Target) -> (&'static str, Option<String>, Option<Vec<String>>) {
+    match t {
+        Target::File(n) => ("file", Some(n.clone()), None),
+        Target::Share(f) => ("share", None, Some(f.clone())),
+        Target::Unknown => ("unknown", None, None),
     }
 }
 
@@ -326,33 +376,75 @@ pub fn skipped_text(skipped: &[Skipped]) -> String {
     out
 }
 
+/// After the one link to give to the user (text output). It is the link the user's "Auto copy" setting picks: for a
+/// batch its page, for a share the share page, else the file's preferred link. None when Auto copy is off.
+pub const SEND_MARK: &str = "  <- send this one (the user's Auto copy setting)";
+
+/// The one link to give to the user (see `SEND_MARK`).
+pub fn send_link(fin: &Finished, prefs: Prefs) -> Option<String> {
+    if prefs.auto == AutoCopy::Off {
+        return None;
+    }
+    if let Some(s) = &fin.share_link {
+        return Some(s.clone());
+    }
+    if let Some(b) = &fin.batch_link {
+        return Some(if prefs.auto == AutoCopy::Styled { fin.batch_styled.clone().unwrap_or_else(|| b.clone()) } else { b.clone() });
+    }
+    let ok: Vec<_> = fin.files.iter().filter_map(|f| f.result.as_ref().ok()).collect();
+    match ok.as_slice() {
+        [r] => links::default_url(r, prefs),
+        _ => None,
+    }
+}
+
 pub fn render_text(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped: &[Skipped]) -> String {
     let mut out = String::new();
+    let send = send_link(fin, prefs);
+    let mark = |url: &str| if send.as_deref() == Some(url) { SEND_MARK } else { "" };
     if let Some(e) = &fin.failed {
         out.push_str(&format!("Upload failed: {e}\n"));
     }
-    for f in &fin.files {
-        match &f.result {
-            Ok(r) => {
-                out.push_str(&format!("{} ({})\n", f.name, fmt_bytes(r.size)));
-                if !r.file_id.is_empty() {
-                    out.push_str(&format!("  id: {}\n", r.file_id));
+    if let Some(s) = &fin.share_link {
+        out.push_str("TVFS Users Only share: only logged-in TVFS users can open it. None of its links is a raw download.\n");
+        if let Some(id) = &fin.share_id {
+            out.push_str(&format!("  id: {id}  (for --delete)\n"));
+        }
+        out.push_str(&format!("  Share page (requires a TVFS login): {s}{}\n", mark(s)));
+        out.push_str(&format!("  To download it where naTiVeFS is logged in: naTiVeFS-cli --direct-no-cli-ui --download {s}\n"));
+        out.push_str("Files in the share:\n");
+        for f in &fin.files {
+            match &f.result {
+                Ok(r) => {
+                    out.push_str(&format!("  {} ({})\n", f.name, fmt_bytes(r.size)));
+                    if let Some(t) = &f.tool_page {
+                        out.push_str(&format!("    Reader / player page (requires a TVFS login): {t}\n"));
+                    }
                 }
-                for l in links::collect(r, prefs) {
-                    out.push_str(&format!("  {}: {}{}\n", l.label, l.url, if l.default { " (default)" } else { "" }));
-                }
+                Err(e) => out.push_str(&format!("  {} FAILED: {e}\n", f.name)),
             }
-            Err(e) => out.push_str(&format!("{} FAILED: {e}\n", f.name)),
+        }
+    } else {
+        for f in &fin.files {
+            match &f.result {
+                Ok(r) => {
+                    out.push_str(&format!("{} ({})\n", f.name, fmt_bytes(r.size)));
+                    if !r.file_id.is_empty() {
+                        out.push_str(&format!("  id: {}  (for --delete)\n", r.file_id));
+                    }
+                    for l in links::collect(r, prefs) {
+                        out.push_str(&format!("  {}: {}{}\n", l.label, l.url, mark(&l.url)));
+                    }
+                }
+                Err(e) => out.push_str(&format!("{} FAILED: {e}\n", f.name)),
+            }
         }
     }
     if let Some(b) = &fin.batch_link {
-        out.push_str(&format!("Batch page (all files): {b}\n"));
+        out.push_str(&format!("Batch page (all files): {b}{}\n", mark(b)));
     }
     if let Some(b) = &fin.batch_styled {
-        out.push_str(&format!("Batch page, styled: {b}\n"));
-    }
-    if let Some(s) = &fin.share_link {
-        out.push_str(&format!("Share link (TVFS users only): {s}\n"));
+        out.push_str(&format!("Batch page, styled: {b}{}\n", mark(b)));
     }
     out.push_str(&skipped_text(skipped));
     out.push_str(&format!("Total time {}, average speed {}\n", fmt_time(elapsed), fmt_speed_mbs(avg)));
@@ -360,10 +452,14 @@ pub fn render_text(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
 }
 
 pub fn render_json(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped: &[Skipped]) -> serde_json::Value {
+    let share = fin.share_link.is_some();
     let files: Vec<_> = fin
         .files
         .iter()
         .map(|f| match &f.result {
+            Ok(_) if share => {
+                json!({ "name": f.name, "file_id": null, "size": f.result.as_ref().map(|r| r.size).unwrap_or(0), "ok": true, "links": [], "default_link": null, "page": f.tool_page, "login_required": true })
+            }
             Ok(r) => {
                 let items = links::collect(r, prefs);
                 let def = items.iter().find(|i| i.default).map(|i| i.url.clone());
@@ -378,9 +474,12 @@ pub fn render_json(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
         "uploaded": fin.any_ok(),
         "files": files,
         "skipped": skipped_json(skipped),
+        "send_link": send_link(fin, prefs),
         "batch_link": fin.batch_link,
         "batch_styled_link": fin.batch_styled,
         "share_link": fin.share_link,
+        "share_id": fin.share_id,
+        "share_login_required": share,
         "error": fin.failed,
         "elapsed_seconds": (elapsed * 100.0).round() / 100.0,
         "average_mb_per_second": (avg * 100.0).round() / 100.0,
@@ -402,7 +501,7 @@ mod tests {
             ..Default::default()
         };
         Finished {
-            files: vec![FileOut { name: "a.png".into(), result: Ok(r) }, FileOut { name: "b.txt".into(), result: Err("boom".into()) }],
+            files: vec![FileOut::new("a.png", Ok(r)), FileOut::new("b.txt", Err("boom".into()))],
             ..Default::default()
         }
     }
@@ -438,10 +537,47 @@ mod tests {
         assert_eq!(v["skipped"][0]["path"], "/x/LICENSE");
         assert_eq!(v["skipped"][0]["reason"], "no extension");
         let t = render_text(&f, p, 1.0, 1.0, &sk);
-        assert!(t.contains("  id: id42\n") && t.contains("Skipped (1, not uploaded):") && t.contains("/x/LICENSE - no extension"), "{t}");
+        assert!(t.contains("  id: id42  (for --delete)\n") && t.contains("Skipped (1, not uploaded):") && t.contains("/x/LICENSE - no extension"), "{t}");
         // no skipped files: an empty list, no extra text
         assert_eq!(render_json(&f, p, 1.0, 1.0, &[])["skipped"], serde_json::json!([]));
         assert!(!render_text(&f, p, 1.0, 1.0, &[]).contains("Skipped"));
+    }
+
+    #[test]
+    fn one_file_marks_the_link_to_send() {
+        let mut f = fin();
+        f.files.truncate(1);
+        let p = Prefs { auto: AutoCopy::Normal, prefer_tool: true, image_styled: false };
+        let t = render_text(&f, p, 1.0, 1.0, &[]);
+        assert!(t.contains(&format!("Direct link: https://x/f/a.png{SEND_MARK}\n")), "{t}");
+        assert_eq!(render_json(&f, p, 1.0, 1.0, &[])["send_link"], "https://x/f/a.png");
+        let off = Prefs { auto: AutoCopy::Off, ..p };
+        assert!(!render_text(&f, off, 1.0, 1.0, &[]).contains(SEND_MARK));
+    }
+
+    #[test]
+    fn users_only_share_says_it_needs_a_login_and_prints_its_id() {
+        let r = UploadCompleteResponse { size: 10, ..Default::default() };
+        let mut a = FileOut::new("notes.md", Ok(r.clone()));
+        a.tool_page = Some("https://x/files/protected/tools/n_reader.html".into());
+        let f = Finished {
+            files: vec![a, FileOut::new("pic.png", Ok(r))],
+            share_link: Some("https://x/files/protected/pages/sh1.html".into()),
+            share_id: Some("sh1".into()),
+            ..Default::default()
+        };
+        let p = Prefs { auto: AutoCopy::Normal, prefer_tool: true, image_styled: false };
+        let t = render_text(&f, p, 1.0, 1.0, &[]);
+        assert!(!t.contains("Direct link"), "{t}");
+        assert!(t.contains("  id: sh1  (for --delete)\n"), "{t}");
+        assert!(t.contains(&format!("Share page (requires a TVFS login): https://x/files/protected/pages/sh1.html{SEND_MARK}")), "{t}");
+        assert!(t.contains("--download https://x/files/protected/pages/sh1.html"), "{t}");
+        assert!(t.contains("Reader / player page (requires a TVFS login): https://x/files/protected/tools/n_reader.html"), "{t}");
+        let v = render_json(&f, p, 1.0, 1.0, &[]);
+        assert_eq!((v["share_id"].as_str(), v["share_login_required"].as_bool()), (Some("sh1"), Some(true)));
+        assert_eq!(v["files"][0]["links"], serde_json::json!([]));
+        assert_eq!(v["files"][0]["login_required"], true);
+        assert_eq!(v["send_link"], "https://x/files/protected/pages/sh1.html");
     }
 
     #[test]
@@ -453,16 +589,19 @@ mod tests {
 
     #[test]
     fn delete_notice_names_the_file_when_known() {
-        assert!(delete_notice("abc", Some("a.png")).contains("\"a.png\" (id abc)"));
-        assert!(delete_notice("abc", None).contains("id abc (name unknown"));
-        assert!(delete_notice("abc", None).contains("always needs the user's approval"));
+        assert!(delete_notice("abc", &Target::File("a.png".into())).contains("\"a.png\" (id abc)"));
+        assert!(delete_notice("abc", &Target::Unknown).contains("id abc (name unknown"));
+        assert!(delete_notice("abc", &Target::Unknown).contains("always needs the user's approval"));
+        let n = delete_notice("sh1", &Target::Share(vec!["a.md".into(), "pics/b.png".into()]));
+        assert!(n.contains("TVFS Users Only share sh1 with 2 file(s): \"a.md\", \"pics/b.png\""), "{n}");
     }
 
     #[test]
     fn text_output_marks_default() {
         let p = Prefs { auto: AutoCopy::Normal, prefer_tool: true, image_styled: false };
         let t = render_text(&fin(), p, 2.0, 1.0, &[]);
-        assert!(t.contains("Direct link: https://x/f/a.png (default)"));
+        // one file uploaded (the other failed): its link is the one to send
+        assert!(t.contains(&format!("Direct link: https://x/f/a.png{SEND_MARK}\n")), "{t}");
         assert!(t.contains("b.txt FAILED: boom"));
         assert!(t.contains("Total time 2s, average speed 1.0 MB/s"));
     }

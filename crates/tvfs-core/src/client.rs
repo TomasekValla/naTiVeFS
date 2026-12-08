@@ -375,6 +375,13 @@ impl Client {
         Ok(())
     }
 
+    /// `DELETE /api/protected/:id`: the owner removes a "TVFS Users Only" share before it expires.
+    pub async fn delete_share(&self, share_id: &str) -> Result<()> {
+        let url = self.endpoint(&format!("api/protected/{}", path_segment(share_id)))?;
+        let _ = Self::check(self.http.delete(url).send().await?).await?;
+        Ok(())
+    }
+
     /// `DELETE /api/upload/chunks/:uploadId`: wipe what an unfinished upload left on the server.
     pub async fn delete_upload_chunks(&self, upload_id: &str) -> Result<()> {
         let url = self.endpoint(&format!("api/upload/chunks/{}", path_segment(upload_id)))?;

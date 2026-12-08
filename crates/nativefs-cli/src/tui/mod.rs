@@ -143,7 +143,7 @@ pub(super) mod tests {
         let run = tvfs_core::upload::Run::new([("a-rather-long-file-name-for-a-narrow-pane.mp4".to_string(), 5_000_000u64), ("notes.md".to_string(), 5u64)], Default::default());
         app.up = Some(app::UploadState { run, control: Default::default(), confirm_cancel: false });
         let r = UploadCompleteResponse { link: "https://files.example/files/text/notes.md".into(), size: 5, styled_link: Some("[notes.md](https://files.example/files/text/notes.md)".into()), ..Default::default() };
-        app.result.fin = Finished { files: vec![FileOut { name: "notes.md".into(), result: Ok(r) }, FileOut { name: "bad.bin".into(), result: Err("Server busy".into()) }], ..Default::default() };
+        app.result.fin = Finished { files: vec![FileOut::new("notes.md", Ok(r)), FileOut::new("bad.bin", Err("Server busy".into()))], ..Default::default() };
         app.recent.entries = vec![tvfs_core::models::SyncEntry { id: "1".into(), name: "photo.png".into(), link: "https://x/p.png".into(), category: "image".into(), size: 1234567, uploaded_at: None, expires_at: Some(crate::common::now_ms() + 86_400_000), thumbnail: None, voice_note: false, expired: false, removed_early: false }];
         let one = tvfs_core::upload::inspect(&app.picker.entries.iter().find(|e| e.name == "clip.mp4").unwrap().path, None).unwrap();
         app.opts.files = vec![one; 12];
@@ -206,7 +206,7 @@ pub(super) mod tests {
         all.push_str(&dump(&mut app, 100, 30));
         app.up = None;
         let r = UploadCompleteResponse { link: "https://files.example/files/text/notes.md".into(), size: 5, styled_link: Some("[notes.md](https://files.example/files/text/notes.md)".into()), md_reader_link: Some("https://files.example/files/reader/notes.md".into()), md_reader_styled_link: Some("[notes.md](https://files.example/files/reader/notes.md)".into()), ..Default::default() };
-        app.result.fin = Finished { files: vec![FileOut { name: "notes.md".into(), result: Ok(r) }, FileOut { name: "bad.bin".into(), result: Err("Server busy".into()) }], ..Default::default() };
+        app.result.fin = Finished { files: vec![FileOut::new("notes.md", Ok(r)), FileOut::new("bad.bin", Err("Server busy".into()))], ..Default::default() };
         app.result.elapsed = 1.5;
         app.screen = app::Screen::Result;
         all.push_str(&dump(&mut app, 100, 30));

@@ -4220,6 +4220,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "toml 0.8.2",
  "tvfs-core",
 ]
