@@ -25,6 +25,10 @@ tokio.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
 avif-decode = { version = "3", default-features = false }
 arboard = { version = "3", default-features = false, features = ["image-data"] }
+# Mermaid diagrams in the reader: pure Rust, Mermaid source -> SVG (no browser); no CLI / PNG parts
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+# draws the diagrams with the system fonts (Slint's SVG loader has none); the same resvg Slint already uses
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 # native "open file / folder" dialogs (xdg-desktop-portal on Linux, no GTK)
 rfd = "0.17"
 opener = "0.8"

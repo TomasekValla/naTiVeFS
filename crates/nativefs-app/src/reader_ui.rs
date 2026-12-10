@@ -399,6 +399,8 @@ struct RowInputs {
     ticks: HashMap<usize, bool>,
     /// Width of the text column (for the height estimate).
     col_w: f32,
+    /// Mermaid blocks the renderer could not draw (shown as code).
+    bad_diagrams: std::collections::HashSet<String>,
 }
 
 fn row_inputs(rd: &Reader) -> RowInputs {
@@ -413,6 +415,7 @@ fn row_inputs(rd: &Reader) -> RowInputs {
         current: rd.current.and_then(|i| rd.hits.get(i)).copied(),
         ticks: rd.ticks.clone(),
         col_w: rd.window.get_column_w().max(200.0),
+        bad_diagrams: rd.images.iter().filter(|(k, v)| v.is_none() && k.starts_with("mermaid:")).map(|(k, _)| k.clone()).collect(),
     }
 }
 
@@ -531,6 +534,12 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                     let reach = ((chars * fs * 0.56 + fs * 0.6) / (812.0 + fs * 1.25)).clamp(0.05, 1.0);
                     let markup = markdown::to_markup(&spans, &marks_for(i, None), Some((ACCENT, rgb_mix(ACCENT, ACCENT2, reach))), Colors::default());
                     rs.text = styled(&markup, &b.plain());
+                }
+                BlockKind::Code if crate::mermaid::is_mermaid(&b.lang) && !inp.bad_diagrams.contains(&crate::mermaid::key(&b.code, inp.light)) => {
+                    // drawn as a picture (until it is drawn: its name in place of the picture)
+                    rs.kind = 5;
+                    rs.alt = "Mermaid diagram".into();
+                    rs.img_src = crate::mermaid::key(&b.code, inp.light);
                 }
                 BlockKind::Code => {
                     rs.kind = 2;
@@ -898,8 +907,49 @@ fn apply_built(weak: slint::Weak<ReaderWindow>, gen: u64, specs: Vec<RowSpec>) {
     }
 }
 
+/// Draw the document's Mermaid diagrams for the current theme (in the background; the page is built again when they are
+/// drawn). A diagram the renderer cannot draw stays as its code block.
+fn load_diagrams(r: &Rc<RefCell<Reader>>) {
+    let rd = r.borrow();
+    let light = rd.light;
+    let mut codes: Vec<String> = rd
+        .blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Code && crate::mermaid::is_mermaid(&b.lang) && !rd.images.contains_key(&crate::mermaid::key(&b.code, light)))
+        .map(|b| b.code.clone())
+        .collect();
+    codes.sort();
+    codes.dedup();
+    if codes.is_empty() {
+        return;
+    }
+    let bg = if light { 0xfafafa } else { 0x111111 };
+    let scale = rd.window.window().scale_factor();
+    let weak = rd.window.as_weak();
+    drop(rd);
+    let _ = std::thread::Builder::new().name("reader-diagrams".into()).spawn(move || {
+        let drawn: Vec<(String, Option<crate::mermaid::Raster>)> =
+            codes.into_iter().map(|c| (crate::mermaid::key(&c, light), crate::mermaid::render(&c, light, bg, scale))).collect();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let Some(r) = find(&w) else { return };
+            let mut rd = r.borrow_mut();
+            for (key, raster) in drawn {
+                let entry = raster.map(|d| {
+                    let buf = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&d.rgba, d.px_w, d.px_h);
+                    Image { img: slint::Image::from_rgba8_premultiplied(buf), w: d.w, h: d.h }
+                });
+                rd.images.insert(key, entry);
+            }
+            drop(rd);
+            rebuild(&r.borrow());
+        });
+    });
+}
+
 /// Fetch the images of a Markdown file (relative sources resolve against the file's URL).
 fn load_images(shared: &Arc<Shared>, r: &Rc<RefCell<Reader>>) {
+    load_diagrams(r);
     let rd = r.borrow();
     let base = url::Url::parse(&rd.content.url).ok();
     let mut srcs: Vec<String> = rd.blocks.iter().filter(|b| b.kind == BlockKind::Image).map(|b| b.src.clone()).collect();
@@ -970,6 +1020,8 @@ fn run_search(rd: &mut Reader) {
     if rd.markdown {
         for (i, b) in rd.blocks.iter().enumerate() {
             match b.kind {
+                // a drawn diagram has no text to mark
+                BlockKind::Code if crate::mermaid::is_mermaid(&b.lang) && matches!(rd.images.get(&crate::mermaid::key(&b.code, rd.light)), Some(Some(_))) => {}
                 BlockKind::Paragraph | BlockKind::Heading | BlockKind::Code => {
                     for (s, e) in markdown::find_all(&b.plain(), &q) {
                         rd.hits.push(Hit { block: i, cell: None, start: s, end: e });
@@ -1127,6 +1179,8 @@ fn wire(shared: &Arc<Shared>, r: &Rc<RefCell<Reader>>) {
                 apply_look(&rd);
                 save_look(&shared, &rd);
                 rebuild(&rd);
+                drop(rd);
+                load_diagrams(r);
             })
         });
     }
