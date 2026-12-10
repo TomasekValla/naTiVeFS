@@ -42,3 +42,67 @@ pub fn snapshots<C: slint::ComponentHandle + 'static>(window: &C, name: &str) {
 pub fn flag(name: &str) -> bool {
     cfg!(debug_assertions) && std::env::var_os(name).is_some()
 }
+
+/// Debug builds count the Rust heap (`NATIVEFS_MEM_REPORT=<s>` prints it every `<s>` seconds): what the app's own
+/// code holds, apart from what the GPU driver and system libraries allocate in the process.
+#[cfg(debug_assertions)]
+mod heap {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    pub struct Counting;
+
+    fn add(n: usize) {
+        let now = LIVE.fetch_add(n, Ordering::Relaxed) + n;
+        PEAK.fetch_max(now, Ordering::Relaxed);
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let p = unsafe { System.alloc(l) };
+            if !p.is_null() {
+                add(l.size());
+            }
+            p
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            let p = unsafe { System.alloc_zeroed(l) };
+            if !p.is_null() {
+                add(l.size());
+            }
+            p
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            unsafe { System.dealloc(p, l) };
+            LIVE.fetch_sub(l.size(), Ordering::Relaxed);
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+            let q = unsafe { System.realloc(p, l, new) };
+            if !q.is_null() {
+                LIVE.fetch_sub(l.size(), Ordering::Relaxed);
+                add(new);
+            }
+            q
+        }
+    }
+
+    #[global_allocator]
+    static A: Counting = Counting;
+}
+
+/// Starts the `NATIVEFS_MEM_REPORT` printout (debug builds).
+pub fn mem_report() {
+    #[cfg(debug_assertions)]
+    if let Some(secs) = var("NATIVEFS_MEM_REPORT").and_then(|v| v.parse::<u64>().ok()).filter(|s| *s > 0) {
+        let start = std::time::Instant::now();
+        let _ = std::thread::Builder::new().name("mem-report".into()).spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            use std::sync::atomic::Ordering;
+            let mb = |a: &std::sync::atomic::AtomicUsize| a.load(Ordering::Relaxed) as f64 / 1048576.0;
+            eprintln!("mem t={}s rust-heap={:.1}MB peak={:.1}MB", start.elapsed().as_secs(), mb(&heap::LIVE), mb(&heap::PEAK));
+        });
+    }
+}

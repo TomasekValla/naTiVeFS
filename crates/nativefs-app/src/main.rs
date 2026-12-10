@@ -377,9 +377,6 @@ fn apply_zoom(ui: &MainWindow, shared: &Arc<Shared>) {
     // Only when it changes: on Windows winit's `set_min_inner_size` re-applies the window size (a `SetWindowPos`),
     // which on every resize step added a second size round trip.
     let min = winit::dpi::PhysicalSize::new((MIN_WINDOW_W * sf).ceil() as u32, (MIN_WINDOW_H * system).ceil() as u32);
-    thread_local! {
-        static MIN_SIZE: std::cell::Cell<Option<winit::dpi::PhysicalSize<u32>>> = const { std::cell::Cell::new(None) };
-    }
     if MIN_SIZE.with(|m| m.replace(Some(min))) != Some(min) {
         ui.window().with_winit_window(|w| w.set_min_inner_size(Some(min)));
     }
@@ -813,6 +810,34 @@ fn geometry_on_screen(_g: &prefs::WindowGeom) -> bool {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn geometry_on_screen(_g: &prefs::WindowGeom) -> bool {
     false
+}
+
+thread_local! {
+    /// The minimum size last given to the native main window (set again only when it changes, or after the native
+    /// window was destroyed in the tray).
+    static MIN_SIZE: std::cell::Cell<Option<winit::dpi::PhysicalSize<u32>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Hides the main window to the tray and destroys its native window, with the OpenGL context, the textures and the
+/// glyph cache in it (Slint's `SLINT_DESTROY_WINDOW_ON_HIDE`, set only for this one call so viewer windows keep the
+/// plain hide). Measured: the graphics driver's part of the process is most of its memory, and a hidden window kept
+/// all of it (debug build, Windows: 314 MB private after closing to the tray before, 199-242 MB now). A window that was
+/// never shown (started in the tray) holds little: measured the same either way, so it is left alone. The next
+/// `show_window` creates the window again at the saved place (`main_shown` is false).
+/// macOS keeps the plain hide (not tested there).
+fn release_main_window(ui: &MainWindow) {
+    // debug builds: `NATIVEFS_PLAIN_HIDE=1` keeps the old plain hide (memory comparisons)
+    if cfg!(target_os = "macos") || crate::debug::flag("NATIVEFS_PLAIN_HIDE") {
+        let _ = ui.hide();
+        return;
+    }
+    std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1");
+    let _ = ui.hide();
+    std::env::remove_var("SLINT_DESTROY_WINDOW_ON_HIDE");
+    MIN_SIZE.with(|m| m.set(None));
+    if crate::debug::flag("NATIVEFS_MEM_REPORT") {
+        eprintln!("main window released (native window destroyed)");
+    }
 }
 
 /// Remember the main window's place (when it is closed to the tray and when the app quits). A minimized window has
@@ -1935,6 +1960,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let autostarted = args.iter().any(|a| a == autostart::ARG);
+    crate::debug::mem_report();
     let mut start_minimized = args.iter().any(|a| a == "--minimized");
     // a TVFS link opens in the app; existing local paths are queued for upload (OS menus, "Open with")
     let url_arg = args.iter().filter(|a| !a.starts_with("--")).find(|a| parse_open_request(a).is_some()).cloned();
@@ -2845,6 +2871,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !keep_running && windows::live() == 0 {
                 let _ = slint::quit_event_loop();
             }
+            if let Some(ui) = weak.upgrade() {
+                release_main_window(&ui);
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -2951,6 +2981,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     slint::Timer::single_shot(Duration::from_millis(1500 + 1000 * n as u64), move || {
                         if let Some(ui) = weak.upgrade() {
                             tray_action(&ui, &shared, a);
+                        }
+                    });
+                }
+                // `NATIVEFS_MAIN_SCRIPT=close:<ms>;show:<ms>;...` closes the main window (to the tray) / opens it at
+                // those times (memory measurements of the tray state)
+                #[cfg(debug_assertions)]
+                for step in crate::debug::var("NATIVEFS_MAIN_SCRIPT").unwrap_or_default().split(';') {
+                    let Some((what, ms)) = step.split_once(':') else { continue };
+                    let Ok(ms) = ms.trim().parse::<u64>() else { continue };
+                    let (what, weak, shared) = (what.trim().to_owned(), weak.clone(), shared.clone());
+                    slint::Timer::single_shot(Duration::from_millis(ms), move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        match what.as_str() {
+                            "close" => ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested),
+                            "show" => show_window(&ui, &shared),
+                            _ => {}
                         }
                     });
                 }

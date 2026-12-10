@@ -28,6 +28,9 @@ Debug builds only:
 | `NATIVEFS_AUDIO_SNAPSHOT=<file.png>[,<ms>][;...]` | The same for the audio player window. |
 | `NATIVEFS_READER_SNAPSHOT=<file.png>[,<ms>][;...]` | The same for the reader window. |
 | `NATIVEFS_READER_AI=partly\|fully` | The reader shows the "Written with AI" note on any file (local files have no reader page to carry it). |
+| `NATIVEFS_MEM_REPORT=<s>` | Prints the Rust heap (live and peak MB) every `<s>` seconds; debug builds count every allocation. What the app's own code holds, apart from the graphics driver and system libraries. |
+| `NATIVEFS_MAIN_SCRIPT=close:<ms>;show:<ms>;...` | Closes the main window (to the tray) / opens it again at those times (memory measurements of the tray state). |
+| `NATIVEFS_PLAIN_HIDE=1` | Closing to the tray only hides the main window instead of destroying its native window (the old behaviour, for comparisons). |
 | `NATIVEFS_UPDATE_OFFER=1` | Shows the "restart to update" offer. |
 | `NATIVEFS_NOTIFY_TEST=1` | Shows one "Upload finished" notification at start (registers the Windows toast identity). |
 | `NATIVEFS_STARTUP=a,b` | Sets "Start with the computer" / "Start in the background" (`1` = on). |
