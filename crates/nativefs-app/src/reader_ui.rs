@@ -100,6 +100,8 @@ struct Reader {
     current: Option<usize>,
     /// Task ticks changed by the user (task index -> checked), remembered per file.
     ticks: HashMap<usize, bool>,
+    /// Headings / callouts the user folded or opened (block index -> folded), over the file's defaults.
+    folds: HashMap<usize, bool>,
     images: HashMap<String, Option<Image>>,
     /// Increases with every rebuild; a background build of an older one stops.
     build_gen: std::cell::Cell<u64>,
@@ -172,6 +174,7 @@ pub fn open(shared: &Arc<Shared>, content: Content) {
     let reader = Rc::new(RefCell::new(Reader {
         window: window.clone_strong(),
         ticks: load_ticks(&content.url),
+        folds: HashMap::new(),
         content: content.clone(),
         markdown,
         raw: Vec::new(),
@@ -323,6 +326,27 @@ fn loaded(r: &Rc<RefCell<Reader>>, p: Prepared) {
     if rd.current.is_some() {
         show_find_state(&rd);
     }
+    // debug builds: `NATIVEFS_READER_CLICK=<step>;<step>...` clicks after loading, one step every 600 ms (synthetic
+    // input would take the focus from whatever runs on the main screen): `#anchor` follows a link inside the document,
+    // `fold:<text>` toggles the first foldable heading / callout whose text contains <text>
+    #[cfg(debug_assertions)]
+    if let Some(steps) = crate::debug::var("NATIVEFS_READER_CLICK") {
+        for (n, step) in steps.split(';').map(str::to_owned).enumerate() {
+            let weak = rd.window.as_weak();
+            let blocks = rd.blocks.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(800 + 600 * n as u64), move || {
+                let Some(w) = weak.upgrade() else { return };
+                match step.strip_prefix("fold:") {
+                    Some(t) => {
+                        if let Some(i) = blocks.iter().position(|b| b.fold > 0 && b.plain().contains(t)) {
+                            w.invoke_fold_toggled(i as i32);
+                        }
+                    }
+                    None => w.invoke_link_clicked(step.as_str().into()),
+                }
+            });
+        }
+    }
 }
 
 /// Font size / theme / font into the window properties.
@@ -364,6 +388,20 @@ struct RowSpec {
     quote: bool,
     quote_first: bool,
     quote_last: bool,
+    /// a callout / box: its colour; quote depth (nested quotes get more bars)
+    callout: bool,
+    qcolor: slint::Color,
+    /// the box background: the callout colour mixed into the page (opaque, rows overlap their gaps)
+    qbg: slint::Color,
+    /// the outer bar: the outermost callout's colour (a nested callout keeps its parent's bar)
+    qbar: slint::Color,
+    qdepth: i32,
+    /// foldable heading / callout title: 1 open, 2 folded
+    fold: i32,
+    /// custom task status character
+    status: slint::SharedString,
+    /// image width from the file (0 = the image's own)
+    img_hint: f32,
     col_w: Vec<f32>,
     rows: Vec<(Vec<StyledText>, bool, bool)>,
     img_src: String,
@@ -388,6 +426,7 @@ struct RowInputs {
     hits: Vec<Hit>,
     current: Option<Hit>,
     ticks: HashMap<usize, bool>,
+    folds: HashMap<usize, bool>,
     /// Width of the text column (for the height estimate).
     col_w: f32,
     /// Mermaid blocks the renderer could not draw (shown as code).
@@ -405,6 +444,7 @@ fn row_inputs(rd: &Reader) -> RowInputs {
         hits: rd.hits.clone(),
         current: rd.current.and_then(|i| rd.hits.get(i)).copied(),
         ticks: rd.ticks.clone(),
+        folds: rd.folds.clone(),
         col_w: rd.window.get_column_w().max(200.0),
         bad_diagrams: rd.images.iter().filter(|(k, v)| v.is_none() && k.starts_with("mermaid:")).map(|(k, _)| k.clone()).collect(),
     }
@@ -435,7 +475,14 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
     use rayon::prelude::*;
     let base = 16.0 * SIZES[inp.size];
     let (fg, bg) = if inp.light { (0x1a1a1a, 0xfafafa) } else { (0xe8e8e8, 0x111111) };
-    let colors = Colors { strong: Some(if inp.light { 0x000000 } else { 0xffffff }), em: Some(rgb_mix(bg, fg, 0.85)) };
+    let colors = Colors {
+        strong: Some(if inp.light { 0x000000 } else { 0xffffff }),
+        em: Some(rgb_mix(bg, fg, 0.85)),
+        mark: Some(if inp.light { 0x9a6700 } else { 0xffd54a }),
+        tag: Some(if inp.light { 0x5a32d6 } else { 0xb9a3ff }),
+        wiki: Some(if inp.light { 0x6a4bd8 } else { 0xb39dff }),
+        dim: Some(rgb_mix(bg, fg, 0.6)),
+    };
     // search marks grouped once by block / table cell (not filtered again for every block)
     let mut marks: HashMap<MarkKey, Vec<Mark>> = HashMap::new();
     for h in &inp.hits {
@@ -459,7 +506,7 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                     RowSpec { kind: 6, plain: chunk.as_str().into(), lh, font_size: base, task: -1, sel_start: -1, sel_end: -1, est, ..Default::default() }
                 } else {
                     // a row with search matches: styled text, so every match can be coloured
-                    let spans = [markdown::Span { text: chunk.clone(), style: 0, link: None }];
+                    let spans = [markdown::Span { text: chunk.clone(), style: 0, link: None, color: None }];
                     let markup = markdown::to_markup(&spans, &marks, None, Colors::default());
                     RowSpec { kind: 0, text: styled(&markup, chunk), lh, font_size: base, task: -1, sel_start: -1, sel_end: -1, est, ..Default::default() }
                 }
@@ -467,24 +514,51 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
             .collect();
     }
     let blocks = &inp.blocks;
+    let (hidden, folded) = fold_state(blocks, &inp.folds);
+    // the neighbours that are shown (a folded section in between does not count)
+    let mut prev_vis = vec![None; blocks.len()];
+    let mut next_vis = vec![None; blocks.len()];
+    let mut last = None;
+    for i in 0..blocks.len() {
+        prev_vis[i] = last;
+        if !hidden[i] {
+            last = Some(i);
+        }
+    }
+    last = None;
+    for i in (0..blocks.len()).rev() {
+        next_vis[i] = last;
+        if !hidden[i] {
+            last = Some(i);
+        }
+    }
+    // one box per callout / quote: a new outermost callout starts a new box
+    // colour of every callout, by group id (from its title row)
+    let group_color: HashMap<u32, u32> = blocks.iter().filter_map(|b| b.title_of.map(|g| (g, b.ccolor))).collect();
+    let same_box = |a: &Block, b: &Block| a.groups.first() == b.groups.first() && (!a.groups.is_empty() || a.ccolor == b.ccolor);
     blocks
         .par_iter()
         .enumerate()
         .map(|(i, b)| {
+            if hidden[i] {
+                return RowSpec { kind: 7, task: -1, sel_start: -1, sel_end: -1, ..Default::default() };
+            }
             let in_list = b.indent > 0;
             let (fs, top, _bottom) = block_margins(b, base);
-            let prev = i.checked_sub(1).map(|p| &blocks[p]);
+            let prev = prev_vis[i].map(|p| &blocks[p]);
             // a list as a whole has .6em margins around it
             let prev_in_list = prev.is_some_and(|p| p.indent > 0);
             let top = if in_list != prev_in_list { top.max(0.6 * base) } else { top };
             let quote = b.quote > 0;
-            let prev_quote = prev.is_some_and(|p| p.quote > 0);
-            let next_quote = blocks.get(i + 1).is_some_and(|x| x.quote > 0);
+            let prev_quote = prev.is_some_and(|p| p.quote > 0 && same_box(p, b));
+            let next_quote = next_vis[i].map(|n| &blocks[n]).is_some_and(|x| x.quote > 0 && same_box(b, x));
             let prev_bottom = prev.map(|p| block_margins(p, base).2);
             // a quote box has 1em margins outside and .4em padding + the paragraph's .8em inside
             let gap = match prev_bottom {
                 // the next line of the same paragraph
                 Some(_) if b.cont => 0.0,
+                // a callout's body right under its title (Obsidian: a small gap)
+                Some(_) if prev.is_some_and(|p| p.title_of.is_some() && same_box(p, b)) => 0.25 * base,
                 None => top,
                 Some(pb) if quote && !prev_quote => pb.max(base),
                 Some(pb) if !quote && prev_quote => pb.max(base).max(top),
@@ -494,6 +568,21 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
             rs.quote = quote;
             rs.quote_first = quote && !prev_quote && !b.cont;
             rs.quote_last = quote && !next_quote;
+            rs.qdepth = b.quote as i32;
+            if b.ccolor != 0 {
+                rs.callout = true;
+                let rgb = |c: u32| slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8);
+                rs.qcolor = rgb(b.ccolor);
+                // Obsidian tints callouts with 10 % of their colour
+                rs.qbg = rgb(rgb_mix(bg, b.ccolor, if inp.light { 0.08 } else { 0.1 }));
+                rs.qbar = rgb(b.groups.first().and_then(|g| group_color.get(g)).copied().unwrap_or(b.ccolor));
+            }
+            if b.fold > 0 {
+                rs.fold = if folded.contains(&i) { 2 } else { 1 };
+            }
+            if let Some(c) = b.status {
+                rs.status = c.to_string().into();
+            }
             rs.marker = b.marker.as_str().into();
             if let Some(done) = b.task {
                 let done = inp.ticks.get(&b.task_index).copied().unwrap_or(done);
@@ -504,7 +593,17 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                 BlockKind::Paragraph => {
                     rs.kind = 0;
                     rs.lh = 1.75;
-                    let markup = markdown::to_markup(&b.spans, &marks_for(i, None), None, colors);
+                    let cancelled: Vec<markdown::Span>;
+                    let spans = if b.status == Some('-') {
+                        cancelled = b.spans.iter().cloned().map(|mut s| {
+                            s.style |= markdown::STRIKE | markdown::DIM;
+                            s
+                        }).collect();
+                        &cancelled
+                    } else {
+                        &b.spans
+                    };
+                    let markup = markdown::to_markup(spans, &marks_for(i, None), None, colors);
                     rs.text = styled(&markup, &b.plain());
                 }
                 BlockKind::Heading => {
@@ -539,7 +638,7 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                     rs.sel_end = -1;
                     let marks = marks_for(i, None);
                     if !marks.is_empty() {
-                        let spans = [markdown::Span { text: b.code.clone(), style: 0, link: None }];
+                        let spans = [markdown::Span { text: b.code.clone(), style: 0, link: None, color: None }];
                         rs.text = styled(&markdown::to_markup(&spans, &marks, None, Colors::default()), &b.code);
                         rs.code_styled = true;
                     }
@@ -573,16 +672,17 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                                 .enumerate()
                                 .map(|(ci, cell)| {
                                     let mut spans = cell.clone();
-                                    if ri == 0 {
+                                    if ri == 0 && !b.no_header {
                                         for s in &mut spans {
                                             s.style |= markdown::STRONG;
                                         }
                                     }
-                                    let markup = markdown::to_markup(&spans, &marks_for(i, Some((ri, ci))), None, if ri == 0 { Colors::default() } else { colors });
+                                    let header = ri == 0 && !b.no_header;
+                                    let markup = markdown::to_markup(&spans, &marks_for(i, Some((ri, ci))), None, if header { Colors { strong: None, em: None, ..colors } } else { colors });
                                     styled(&markup, &markdown::spans_plain(cell))
                                 })
                                 .collect();
-                            (cells, ri == 0, ri > 0 && ri % 2 == 0)
+                            (cells, ri == 0 && !b.no_header, ri > 0 && ri % 2 == 0)
                         })
                         .collect();
                 }
@@ -590,12 +690,43 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                     rs.kind = 5;
                     rs.alt = b.alt.as_str().into();
                     rs.img_src = b.src.clone();
+                    rs.img_hint = b.width as f32;
                 }
             }
             rs.est = estimate_block(b, fs, rs.indent, inp.col_w, gap);
             rs
         })
         .collect()
+}
+
+/// Which blocks a folded heading or callout hides, and which foldable blocks are folded (the file's default, or what
+/// the user chose). A folded heading hides everything up to the next heading of the same or a higher level; a folded
+/// callout hides its blocks except its title row.
+fn fold_state(blocks: &[Block], user: &HashMap<usize, bool>) -> (Vec<bool>, std::collections::HashSet<usize>) {
+    let mut hidden = vec![false; blocks.len()];
+    let mut folded = std::collections::HashSet::new();
+    let mut head: Option<u8> = None;
+    let mut groups: Vec<u32> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let top_heading = b.kind == BlockKind::Heading && b.fold > 0;
+        if top_heading && head.is_some_and(|l| b.level <= l) {
+            head = None;
+        }
+        let h = head.is_some() || b.groups.iter().any(|g| groups.contains(g) && b.title_of != Some(*g));
+        hidden[i] = h;
+        let is_folded = b.fold > 0 && user.get(&i).copied().unwrap_or(b.fold == 2);
+        if is_folded {
+            folded.insert(i);
+        }
+        if !h && is_folded {
+            if let Some(g) = b.title_of {
+                groups.push(g);
+            } else if top_heading {
+                head = Some(b.level);
+            }
+        }
+    }
+    (hidden, folded)
 }
 
 /// Rough height of a Markdown block: text lines from its length and the column width (the real height replaces it as
@@ -630,6 +761,13 @@ fn spec_to_block(s: RowSpec, images: &HashMap<String, Option<Image>>) -> ReaderB
         quote: s.quote,
         quote_first: s.quote_first,
         quote_last: s.quote_last,
+        callout: s.callout,
+        qcolor: s.qcolor,
+        qbg: s.qbg,
+        qbar: s.qbar,
+        qdepth: s.qdepth,
+        fold: s.fold,
+        status: s.status,
         alt: s.alt,
         sel_start: s.sel_start,
         sel_end: s.sel_end,
@@ -652,6 +790,11 @@ fn spec_to_block(s: RowSpec, images: &HashMap<String, Option<Image>>) -> ReaderB
             rb.has_img = true;
             rb.img_w = img.w;
             rb.img_h = img.h;
+            // ![alt|200](src): never wider than the image itself
+            if s.img_hint > 0.0 && s.img_hint < img.w {
+                rb.img_h = img.h * s.img_hint / img.w.max(1.0);
+                rb.img_w = s.img_hint;
+            }
         }
     }
     rb
@@ -1042,6 +1185,58 @@ fn run_search(rd: &mut Reader) {
     }
 }
 
+/// Scroll to the block holding `anchor`; the headings and callouts folded around it open first.
+fn jump_to(r: &Rc<RefCell<Reader>>, anchor: &str) {
+    let mut rd = r.borrow_mut();
+    let Some(mut target) = rd.blocks.iter().position(|b| b.anchors.iter().any(|a| a == anchor)) else { return };
+    let blocks = rd.blocks.clone();
+    // a block id inside a callout names the whole callout (as on the web): show it from its title
+    if anchor.starts_with("b-") {
+        if let Some(t) = blocks[target].groups.last().and_then(|g| blocks.iter().position(|b| b.title_of == Some(*g))) {
+            target = t;
+        }
+    }
+    let tb = &blocks[target];
+    let mut open = Vec::new();
+    for g in &tb.groups {
+        if let Some(t) = blocks.iter().position(|b| b.title_of == Some(*g)) {
+            if t != target {
+                open.push(t);
+            }
+        }
+    }
+    let mut level = if tb.kind == BlockKind::Heading && tb.fold > 0 { tb.level } else { 7 };
+    for k in (0..target).rev() {
+        let b = &blocks[k];
+        if b.kind == BlockKind::Heading && b.fold > 0 && b.level < level {
+            open.push(k);
+            level = b.level;
+        }
+    }
+    let mut changed = false;
+    for k in open {
+        if rd.folds.get(&k).copied().unwrap_or(blocks[k].fold == 2) {
+            rd.folds.insert(k, false);
+            changed = true;
+        }
+    }
+    if changed {
+        // a new model, as in fold-toggled (rows updated in place kept the old layout)
+        rd.window.set_chunks(ModelRc::new(VecModel::from(Vec::<ReaderChunk>::new())));
+        rebuild(&rd);
+    }
+    // the reveal element is made anew only when the block index changes
+    rd.window.set_current_block(-1);
+    rd.window.set_reveal_top(true);
+    let weak = rd.window.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+        if let Some(w) = weak.upgrade() {
+            w.set_current_block(target as i32);
+            w.set_reveal_seq(w.get_reveal_seq() + 1);
+        }
+    });
+}
+
 fn show_find_state(rd: &Reader) {
     let info = match (rd.query.is_empty(), rd.current) {
         (true, _) => String::new(),
@@ -1049,6 +1244,7 @@ fn show_find_state(rd: &Reader) {
         (false, Some(i)) => format!("{} / {}", i + 1, rd.hits.len()),
     };
     rd.window.set_find_info(info.into());
+    rd.window.set_reveal_top(false);
     match rd.current.and_then(|i| rd.hits.get(i)) {
         Some(h) => {
             rd.window.set_current_block(h.block as i32);
@@ -1271,8 +1467,30 @@ fn wire(shared: &Arc<Shared>, r: &Rc<RefCell<Reader>>) {
         });
     }
     {
-        let shared = shared.clone();
-        w.on_link_clicked(move |url| crate::open::open_or_browse(&shared, &url));
+        let with = with.clone();
+        w.on_fold_toggled(move |index| {
+            with(&|r| {
+                let mut rd = r.borrow_mut();
+                let i = index.max(0) as usize;
+                let Some(b) = rd.blocks.get(i) else { return };
+                let now = rd.folds.get(&i).copied().unwrap_or(b.fold == 2);
+                rd.folds.insert(i, !now);
+                // a new model: rows updated in place kept their old layout (Slint did not lay the page out again)
+                rd.window.set_chunks(ModelRc::new(VecModel::from(Vec::<ReaderChunk>::new())));
+                rebuild(&rd);
+            })
+        });
+    }
+    {
+        let (with, shared) = (with.clone(), shared.clone());
+        w.on_link_clicked(move |url| {
+            // a place in this document: [[#Heading]], [[#^block]], footnotes
+            if let Some(anchor) = url.strip_prefix('#') {
+                with(&|r| jump_to(r, anchor));
+                return;
+            }
+            crate::open::open_or_browse(&shared, &url)
+        });
     }
     {
         let (with, shared) = (with.clone(), shared.clone());

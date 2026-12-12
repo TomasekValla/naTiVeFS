@@ -1,20 +1,41 @@
 //! Markdown -> blocks for the native reader. Parsing follows the web reader (`marked` with
 //! `gfm: true, breaks: true`): GitHub tables, task lists, strikethrough, and every line break is
-//! a break. Inline text is kept as styled spans; the UI turns them into Slint `StyledText` markup
+//! a break, plus the Obsidian extras the web reader has (callouts, properties, footnotes, wiki links,
+//! highlights, tags, comments, block ids, embeds of this note, custom task statuses; see `obsidian.rs`).
+//! Inline text is kept as styled spans; the UI turns them into Slint `StyledText` markup
 //! (`to_markup`), which only knows bold / italic / strikethrough / code / links / underline / colour.
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+mod obsidian;
 
-pub const STRONG: u8 = 1;
-pub const EM: u8 = 2;
-pub const STRIKE: u8 = 4;
-pub const CODE: u8 = 8;
+use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+
+pub const STRONG: u16 = 1;
+pub const EM: u16 = 2;
+pub const STRIKE: u16 = 4;
+pub const CODE: u16 = 8;
+/// ==highlight==
+pub const MARK: u16 = 16;
+/// #tag
+pub const TAG: u16 = 32;
+/// [[wiki link]]
+pub const WIKI: u16 = 64;
+/// quieter text (property names, embedded file names, notes)
+pub const DIM: u16 = 128;
+/// <u>
+pub const UNDER: u16 = 256;
+
+/// Box colour of embedded parts of the note, details boxes and query blocks.
+pub const EMBED_COLOR: Rgb = 0x2fffc4;
+const DETAILS_COLOR: Rgb = 0x9e9e9e;
+const QUERY_COLOR: Rgb = 0x7c4dff;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Span {
     pub text: String,
-    pub style: u8,
+    pub style: u16,
     pub link: Option<String>,
+    /// Own colour (callout titles).
+    pub color: Option<Rgb>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,6 +76,24 @@ pub struct Block {
     /// A later line of a paragraph (`breaks: true`): no gap above, no marker. Paragraphs are split per
     /// line so each line gets the web's line height (Slint text has no line-height).
     pub cont: bool,
+    /// Ids links inside the document jump to: "h-<heading>", "b-<block id>", "fn-<n>", "fnref-<n>".
+    pub anchors: Vec<String>,
+    /// Inside a callout (or a details box, a query, an embedded part): its colour, the innermost one; 0 = none.
+    pub ccolor: Rgb,
+    /// The callouts this block is part of, outermost first (folding one hides its blocks).
+    pub groups: Vec<u32>,
+    /// This block is the title row of that callout.
+    pub title_of: Option<u32>,
+    /// Foldable title or heading: 0 no, 1 open, 2 folded until opened.
+    pub fold: u8,
+    /// Obsidian's custom task status of a list item ('/', '-', '>', '!', ...).
+    pub status: Option<char>,
+    /// Image width from `![alt|200](src)`, 0 = its own width.
+    pub width: u16,
+    /// A table without a header row (the properties).
+    pub no_header: bool,
+    /// `![[#Heading]]` / `![[#^block]]` in this block: a copy of that part follows it.
+    pub embeds: Vec<String>,
 }
 
 impl Block {
@@ -84,8 +123,9 @@ struct Builder {
     blocks: Vec<Block>,
     /// The block being filled with inline content.
     cur: Option<Block>,
-    style: Vec<u8>,
-    link: Vec<String>,
+    style: Vec<u16>,
+    /// Open links: the address, or none (a wiki link to another note, a scheme the reader does not open)
+    link: Vec<Option<String>>,
     quote: u8,
     /// Per open list: next number (ordered) or None (bullets).
     lists: Vec<Option<u64>>,
@@ -95,18 +135,47 @@ struct Builder {
     table: Option<Block>,
     row: Vec<Vec<Span>>,
     cell: Option<Vec<Span>>,
-    image: Option<(String, String)>,
+    image: Option<(String, String, bool)>,
     in_code: bool,
+    /// Open blockquotes: callout (id, colour) when it is one; `fresh` until its first paragraph started.
+    quotes: Vec<Quote>,
+    next_group: u32,
+    /// Text of a quote's first line, held back until it is clear whether it starts with a callout marker.
+    probe: Option<String>,
+    /// Inline content goes into a callout title (until its line ends).
+    in_title: Option<(Rgb, String, bool)>,
+    /// Per open link: a wiki link? (and its text is the raw target: shown without "#")
+    link_wiki: Vec<Option<bool>>,
+    meta: Option<String>,
+    fn_order: Vec<String>,
+    fn_defs: std::collections::HashMap<String, Vec<Block>>,
+    fn_open: Option<(String, usize)>,
+    /// Inline HTML styles (<kbd>, <u>, <mark>, ...) and <sub> (1) / <sup> (2)
+    html_style: u16,
+    script: u8,
+}
+
+struct Quote {
+    callout: Option<(u32, Rgb)>,
+    fresh: bool,
 }
 
 impl Builder {
-    fn style_bits(&self) -> u8 {
-        self.style.iter().fold(0, |a, b| a | b)
+    fn style_bits(&self) -> u16 {
+        self.style.iter().fold(self.html_style, |a, b| a | b)
+    }
+
+    fn groups(&self) -> Vec<u32> {
+        self.quotes.iter().filter_map(|q| q.callout.map(|c| c.0)).collect()
+    }
+
+    fn ccolor(&self) -> Rgb {
+        self.quotes.last().and_then(|q| q.callout.map(|c| c.1)).unwrap_or(0)
     }
 
     fn open(&mut self, kind: BlockKind) {
         self.close();
-        let mut b = Block { kind, quote: self.quote, indent: self.lists.len() as u8, ..Default::default() };
+        let mut b = Block { kind, quote: self.quote, indent: self.lists.len() as u8, groups: self.groups(), ccolor: self.ccolor(), ..Default::default() };
         if let Some((marker, task)) = self.item_start.take() {
             b.marker = marker;
             if task.is_some() {
@@ -120,15 +189,29 @@ impl Builder {
 
     fn close(&mut self) {
         if let Some(b) = self.cur.take() {
-            let empty = b.kind == BlockKind::Paragraph && b.spans.iter().all(|s| s.text.trim().is_empty()) && b.task.is_none() && b.marker.is_empty();
+            let empty = b.kind == BlockKind::Paragraph && b.spans.iter().all(|s| s.text.trim().is_empty()) && b.task.is_none() && b.marker.is_empty()
+                && b.embeds.is_empty() && b.anchors.is_empty();
             if !empty {
                 self.blocks.push(b);
             }
         }
     }
 
-    fn push_text(&mut self, text: &str, extra: u8) {
-        let span = Span { text: text.to_owned(), style: self.style_bits() | extra, link: self.link.last().cloned() };
+    fn push_text(&mut self, text: &str, extra: u16) {
+        let mut text = if self.script > 0 { obsidian::script(text, self.script == 2) } else { text.to_owned() };
+        // [[Note#Heading]] without its own text shows "Note > Heading" (like Obsidian)
+        if self.link_wiki.last() == Some(&Some(true)) {
+            text = text.replace("#^", " > ").replace('#', " > ");
+            text = text.trim_start_matches(" > ").to_owned();
+        }
+        let mut span = Span { text, style: self.style_bits() | extra, link: self.link.last().cloned().flatten(), color: None };
+        if let Some((color, _, has)) = self.in_title.as_mut() {
+            span.style |= STRONG;
+            span.color = Some(*color);
+            if !span.text.trim().is_empty() {
+                *has = true;
+            }
+        }
         if let Some(cell) = self.cell.as_mut() {
             push_span(cell, span);
             return;
@@ -139,6 +222,200 @@ impl Builder {
         }
         if let Some(b) = self.cur.as_mut() {
             push_span(&mut b.spans, span);
+        }
+    }
+
+    /// The held-back first line of a quote: a callout marker, or plain text after all.
+    fn settle(&mut self) {
+        let Some(p) = self.probe.take() else { return };
+        match obsidian::callout_marker(&p) {
+            Some((kind, fold, rest)) => {
+                self.start_callout(&kind, fold);
+                if !rest.is_empty() {
+                    self.push_text(&rest, 0);
+                }
+            }
+            None if !p.is_empty() => self.push_text(&p, 0),
+            None => {}
+        }
+    }
+
+    /// The current paragraph becomes the title row of a new callout in the innermost quote.
+    fn start_callout(&mut self, kind: &str, fold: u8) {
+        let id = self.next_group;
+        self.next_group += 1;
+        let (color, icon) = obsidian::callout_style(kind);
+        if let Some(q) = self.quotes.last_mut() {
+            q.callout = Some((id, color));
+        }
+        if self.cur.is_none() {
+            self.open(BlockKind::Paragraph);
+        }
+        if let Some(c) = self.cur.as_mut() {
+            c.groups = self.quotes.iter().filter_map(|q| q.callout.map(|c| c.0)).collect();
+            c.ccolor = color;
+            c.title_of = Some(id);
+            c.fold = fold;
+        }
+        let mut name: Vec<char> = kind.chars().collect();
+        if let Some(f) = name.first_mut() {
+            *f = f.to_uppercase().next().unwrap_or(*f);
+        }
+        self.in_title = Some((color, name.into_iter().collect(), false));
+        self.push_text(&format!("{icon}  "), 0);
+        if let Some(t) = self.in_title.as_mut() {
+            t.2 = false;
+        }
+    }
+
+    /// The callout title row ends (its line ends): the type's name when it had no text of its own.
+    fn end_title(&mut self) {
+        if let Some((_, name, has)) = self.in_title.clone() {
+            if !has {
+                self.push_text(&name, 0);
+            }
+            self.in_title = None;
+            self.close();
+        }
+    }
+
+    /// A box that is not written as a quote (details, query, embedded part): like a callout, one quote level deeper.
+    fn open_box(&mut self, color: Rgb, fold: u8, title: &str, icon: &str) -> u32 {
+        self.close();
+        let id = self.next_group;
+        self.next_group += 1;
+        self.quote += 1;
+        self.quotes.push(Quote { callout: Some((id, color)), fresh: false });
+        self.open(BlockKind::Paragraph);
+        if let Some(c) = self.cur.as_mut() {
+            c.title_of = Some(id);
+            c.fold = fold;
+        }
+        self.in_title = Some((color, String::new(), true));
+        self.push_text(&format!("{icon}  {title}"), 0);
+        self.in_title = None;
+        self.close();
+        id
+    }
+
+    fn close_box(&mut self) {
+        self.close();
+        if self.quotes.pop().is_some() {
+            self.quote = self.quote.saturating_sub(1);
+        }
+    }
+
+    /// Front matter as a properties table (simple "key: value" and lists, like the web reader).
+    fn properties(&mut self, yaml: &str) {
+        let mut props: Vec<(String, Vec<String>)> = Vec::new();
+        for line in yaml.lines() {
+            let item = line.strip_prefix(|c: char| c == ' ' || c == '\t').map(str::trim_start).and_then(|l| l.strip_prefix("- "));
+            if let Some(v) = item {
+                if let Some(p) = props.last_mut() {
+                    p.1.push(v.trim().to_owned());
+                }
+                continue;
+            }
+            if line.starts_with(char::is_whitespace) || line.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                let v = v.trim();
+                props.push((k.trim().to_owned(), if v.is_empty() { Vec::new() } else { vec![v.to_owned()] }));
+            }
+        }
+        if props.is_empty() {
+            return;
+        }
+        for p in props.iter_mut() {
+            if p.1.len() == 1 && p.1[0].starts_with('[') && p.1[0].ends_with(']') && !p.1[0].starts_with("[[") {
+                let inner = p.1[0][1..p.1[0].len() - 1].to_owned();
+                p.1 = inner.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
+            }
+            for v in p.1.iter_mut() {
+                let q = v.len() >= 2 && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')));
+                if q {
+                    *v = v[1..v.len() - 1].to_owned();
+                }
+            }
+        }
+        self.close();
+        self.blocks.push(Block { spans: vec![Span { text: "PROPERTIES".into(), style: STRONG | DIM, ..Default::default() }], ..Default::default() });
+        let rows = props
+            .into_iter()
+            .map(|(k, vals)| {
+                let key = vec![Span { text: k.clone(), style: DIM, ..Default::default() }];
+                let tagish = matches!(k.to_lowercase().as_str(), "tags" | "tag" | "aliases" | "alias" | "cssclasses");
+                let mut val = Vec::new();
+                if vals.is_empty() {
+                    val.push(Span { text: "Empty".into(), style: DIM | EM, ..Default::default() });
+                }
+                for (i, v) in vals.iter().enumerate() {
+                    if i > 0 {
+                        val.push(Span { text: if tagish { "  ".into() } else { ", ".into() }, ..Default::default() });
+                    }
+                    if tagish {
+                        let t = if k.to_lowercase().starts_with("tag") && !v.starts_with('#') { format!("#{v}") } else { v.clone() };
+                        val.push(Span { text: t, style: TAG, ..Default::default() });
+                    } else if let Some(inner) = v.strip_prefix("[[").and_then(|x| x.strip_suffix("]]")) {
+                        val.push(Span { text: inner.split('|').next_back().unwrap_or(inner).to_owned(), style: WIKI, ..Default::default() });
+                    } else {
+                        val.push(Span { text: v.clone(), ..Default::default() });
+                    }
+                }
+                vec![key, val]
+            })
+            .collect();
+        self.blocks.push(Block { kind: BlockKind::Table, rows, no_header: true, ..Default::default() });
+    }
+
+    /// Inline HTML that Obsidian shows: <kbd>, <u>, <mark>, <sub>, <sup>, <b>, <i>, <s>, <br>; <details> boxes.
+    fn html(&mut self, h: &str) {
+        let low = h.to_ascii_lowercase();
+        if low.contains("<details") {
+            let title = summary_of(h).unwrap_or_else(|| "Details".into());
+            let fold = if low.contains(" open") { 1 } else { 2 };
+            self.open_box(DETAILS_COLOR, fold, &title, "\u{203a}");
+        } else if low.contains("<summary") {
+            // a summary in its own HTML piece: the box's title gets it
+            if let Some(t) = summary_of(h) {
+                if let Some(last) = self.blocks.last_mut().filter(|b| b.title_of.is_some()) {
+                    if let Some(s) = last.spans.first_mut() {
+                        s.text = format!("\u{203a}  {t}");
+                    }
+                }
+            }
+        }
+        if low.contains("</details>") {
+            self.close_box();
+            return;
+        }
+        let mut rest = low.as_str();
+        while let Some(at) = rest.find('<') {
+            let end = rest[at..].find('>').map_or(rest.len(), |e| at + e + 1);
+            let tag = &rest[at + 1..end.saturating_sub(1)];
+            let closing = tag.starts_with('/');
+            let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            let bit = match name.as_str() {
+                "kbd" | "code" | "samp" => CODE,
+                "u" | "ins" => UNDER,
+                "mark" => MARK,
+                "b" | "strong" => STRONG,
+                "i" | "em" => EM,
+                "s" | "del" | "strike" => STRIKE,
+                _ => 0,
+            };
+            if bit != 0 {
+                if closing { self.html_style &= !bit } else { self.html_style |= bit }
+            }
+            match (name.as_str(), closing) {
+                ("sub", false) => self.script = 1,
+                ("sup", false) => self.script = 2,
+                ("sub" | "sup", true) => self.script = 0,
+                ("br", _) => self.push_text("\n", 0),
+                _ => {}
+            }
+            rest = &rest[end..];
         }
     }
 
@@ -154,10 +431,37 @@ impl Builder {
     }
 }
 
+/// The text of `<summary>...</summary>` in an HTML piece.
+fn summary_of(h: &str) -> Option<String> {
+    let low = h.to_ascii_lowercase();
+    let a = low.find("<summary")?;
+    let start = a + low[a..].find('>')? + 1;
+    let end = start + low[start..].find("</summary>").unwrap_or(low.len() - start);
+    let mut t = String::new();
+    let mut in_tag = false;
+    for c in h[start..end].chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => t.push(c),
+            _ => {}
+        }
+    }
+    let t = t.trim().to_owned();
+    (!t.is_empty()).then_some(t)
+}
+
+/// Links the reader can follow: web addresses, mail, places in the document. Other schemes are not opened anyway, and
+/// a relative address (another note, a file beside this one) has nothing to point to in a shared file: shown as text.
+fn followable(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    low.starts_with('#') || low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")
+}
+
 /// Merge with the previous span when the style is the same.
 fn push_span(spans: &mut Vec<Span>, span: Span) {
     if let Some(last) = spans.last_mut() {
-        if last.style == span.style && last.link == span.link {
+        if last.style == span.style && last.link == span.link && last.color == span.color {
             last.text.push_str(&span.text);
             return;
         }
@@ -166,16 +470,48 @@ fn push_span(spans: &mut Vec<Span>, span: Span) {
 }
 
 pub fn parse(md: &str) -> Vec<Block> {
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_GFM;
+    let opts = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        | Options::ENABLE_WIKILINKS
+        | Options::ENABLE_MATH;
+    let src = obsidian::prepare(md.strip_prefix('\u{feff}').unwrap_or(md));
     let mut b = Builder::default();
-    for ev in Parser::new_ext(md, opts) {
+    for ev in Parser::new_ext(&src, opts) {
+        if b.probe.is_some() && !matches!(ev, Event::Text(_)) {
+            b.settle();
+        }
+        if b.meta.is_some() {
+            match ev {
+                Event::Text(t) => b.meta.as_mut().unwrap().push_str(&t),
+                Event::End(TagEnd::MetadataBlock(_)) => {
+                    let yaml = b.meta.take().unwrap_or_default();
+                    b.properties(&yaml);
+                }
+                _ => {}
+            }
+            continue;
+        }
         match ev {
             Event::Start(tag) => match tag {
+                Tag::MetadataBlock(_) => b.meta = Some(String::new()),
+                Tag::FootnoteDefinition(label) => {
+                    b.close();
+                    b.fn_open = Some((label.into_string(), b.blocks.len()));
+                }
                 Tag::Paragraph => {
                     if b.cur.as_ref().is_some_and(|c| c.kind == BlockKind::Paragraph && c.spans.is_empty() && (!c.marker.is_empty() || c.task.is_some())) {
                         // a list item that already opened its block (task marker came first)
                     } else {
                         b.open(BlockKind::Paragraph);
+                    }
+                    // the first line of a quote may be a callout marker
+                    if let Some(q) = b.quotes.last_mut().filter(|q| q.fresh) {
+                        q.fresh = false;
+                        b.probe = Some(String::new());
                     }
                 }
                 Tag::Heading { level, .. } => {
@@ -184,9 +520,23 @@ pub fn parse(md: &str) -> Vec<Block> {
                         c.level = heading_level(level);
                     }
                 }
-                Tag::BlockQuote(_) => {
+                Tag::BlockQuote(kind) => {
                     b.close();
                     b.quote += 1;
+                    b.quotes.push(Quote { callout: None, fresh: kind.is_none() });
+                    // GitHub alerts (> [!NOTE] alone on its line): the parser took the marker already
+                    if let Some(k) = kind {
+                        let name = match k {
+                            BlockQuoteKind::Note => "note",
+                            BlockQuoteKind::Tip => "tip",
+                            BlockQuoteKind::Important => "important",
+                            BlockQuoteKind::Warning => "warning",
+                            BlockQuoteKind::Caution => "caution",
+                        };
+                        b.open(BlockKind::Paragraph);
+                        b.start_callout(name, 0);
+                        b.end_title();
+                    }
                 }
                 Tag::CodeBlock(kind) => {
                     b.open(BlockKind::Code);
@@ -210,8 +560,21 @@ pub fn parse(md: &str) -> Vec<Block> {
                 Tag::Emphasis => b.style.push(EM),
                 Tag::Strong => b.style.push(STRONG),
                 Tag::Strikethrough => b.style.push(STRIKE),
-                Tag::Link { dest_url, .. } => b.link.push(dest_url.into_string()),
-                Tag::Image { dest_url, .. } => b.image = Some((dest_url.into_string(), String::new())),
+                Tag::Link { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. } => {
+                    // to a heading / block of this note: resolved at the end; another note is not part of the file
+                    let here = dest_url.starts_with('#');
+                    b.link.push(here.then(|| format!("{}{dest_url}", obsidian::WIKI_HERE)));
+                    b.link_wiki.push(Some(!has_pothole));
+                    b.style.push(WIKI);
+                }
+                Tag::Link { dest_url, .. } => {
+                    let url = dest_url.into_string();
+                    b.link.push(followable(&url).then_some(url));
+                    b.link_wiki.push(None);
+                }
+                Tag::Image { link_type, dest_url, .. } => {
+                    b.image = Some((dest_url.into_string(), String::new(), matches!(link_type, LinkType::WikiLink { .. })))
+                }
                 Tag::Table(_) => {
                     b.close();
                     b.table = Some(Block { kind: BlockKind::Table, quote: b.quote, indent: b.lists.len() as u8, ..Default::default() });
@@ -221,7 +584,20 @@ pub fn parse(md: &str) -> Vec<Block> {
                 _ => {}
             },
             Event::End(tag) => match tag {
-                TagEnd::Paragraph | TagEnd::Heading(_) => b.close(),
+                TagEnd::Paragraph => {
+                    b.end_title();
+                    b.close();
+                }
+                TagEnd::Heading(_) => b.close(),
+                TagEnd::MetadataBlock(_) => {}
+                TagEnd::FootnoteDefinition => {
+                    b.end_title();
+                    b.close();
+                    if let Some((label, start)) = b.fn_open.take() {
+                        let def: Vec<Block> = b.blocks.drain(start.min(b.blocks.len())..).collect();
+                        b.fn_defs.entry(label).or_insert(def);
+                    }
+                }
                 TagEnd::CodeBlock => {
                     b.in_code = false;
                     if let Some(c) = b.cur.as_mut() {
@@ -229,10 +605,24 @@ pub fn parse(md: &str) -> Vec<Block> {
                             c.code.pop();
                         }
                     }
-                    b.close();
+                    // ```query: Obsidian's embedded search (the results need the vault): the search in a box
+                    if b.cur.as_ref().is_some_and(|c| c.lang.eq_ignore_ascii_case("query")) {
+                        let q = b.cur.take().map(|c| c.code).unwrap_or_default();
+                        b.open_box(QUERY_COLOR, 0, "Embedded search", "\u{25cf}");
+                        b.open(BlockKind::Paragraph);
+                        b.push_text(q.trim(), CODE);
+                        b.close();
+                        b.open(BlockKind::Paragraph);
+                        b.push_text("The results appear when this note is opened in Obsidian.", DIM | EM);
+                        b.close_box();
+                    } else {
+                        b.close();
+                    }
                 }
                 TagEnd::BlockQuote(_) => {
+                    b.end_title();
                     b.close();
+                    b.quotes.pop();
                     b.quote = b.quote.saturating_sub(1);
                 }
                 TagEnd::List(_) => {
@@ -252,9 +642,33 @@ pub fn parse(md: &str) -> Vec<Block> {
                 }
                 TagEnd::Link => {
                     b.link.pop();
+                    if let Some(Some(_)) = b.link_wiki.pop() {
+                        b.style.pop();
+                    }
                 }
                 TagEnd::Image => {
-                    if let Some((src, alt)) = b.image.take() {
+                    if let Some((src, alt, true)) = b.image.as_ref().cloned() {
+                        b.image = None;
+                        if src.starts_with('#') {
+                            // this note's heading / block: shown below the block
+                            if b.cur.is_none() {
+                                b.open(BlockKind::Paragraph);
+                            }
+                            if let Some(c) = b.cur.as_mut() {
+                                c.embeds.push(src);
+                            }
+                        } else {
+                            let _ = alt;
+                            b.push_text(&format!("Embedded: {src}"), DIM);
+                        }
+                    } else if let Some((src, alt, _)) = b.image.take() {
+                        // ![alt|200](src): Obsidian's image width
+                        let (alt, width) = match alt.rsplit_once('|') {
+                            Some((a, w)) if !w.is_empty() && w.split('x').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) => {
+                                (a.trim().to_owned(), w.split('x').next().and_then(|n| n.parse().ok()).unwrap_or(0))
+                            }
+                            _ => (alt, 0),
+                        };
                         if b.cell.is_some() {
                             b.push_text(&alt, 0);
                         } else {
@@ -264,7 +678,7 @@ pub fn parse(md: &str) -> Vec<Block> {
                             if let Some(p) = pending {
                                 b.cur = Some(p);
                             }
-                            let img = Block { kind: BlockKind::Image, src, alt, quote: b.quote, indent: b.lists.len() as u8, ..Default::default() };
+                            let img = Block { kind: BlockKind::Image, src, alt, width, quote: b.quote, indent: b.lists.len() as u8, groups: b.groups(), ccolor: b.ccolor(), ..Default::default() };
                             if had_text {
                                 b.close();
                             } else {
@@ -293,7 +707,9 @@ pub fn parse(md: &str) -> Vec<Block> {
                 _ => {}
             },
             Event::Text(t) => {
-                if let Some(img) = b.image.as_mut() {
+                if let Some(p) = b.probe.as_mut() {
+                    p.push_str(&t);
+                } else if let Some(img) = b.image.as_mut() {
                     img.1.push_str(&t);
                 } else if b.in_code {
                     if let Some(c) = b.cur.as_mut() {
@@ -313,21 +729,19 @@ pub fn parse(md: &str) -> Vec<Block> {
             Event::SoftBreak | Event::HardBreak => {
                 if let Some(img) = b.image.as_mut() {
                     img.1.push(' ');
+                } else if b.in_title.is_some() {
+                    // the callout's title row ends with its line; the rest is its body
+                    b.end_title();
+                    b.open(BlockKind::Paragraph);
                 } else {
                     // `breaks: true`: every newline is a line break
                     b.push_text("\n", 0);
                 }
             }
-            Event::Html(h) | Event::InlineHtml(h) => {
-                let tag = h.trim().to_ascii_lowercase();
-                if tag.starts_with("<br") {
-                    b.push_text("\n", 0);
-                }
-                // other raw HTML is not rendered (the web would render it; it is rare in notes)
-            }
+            Event::Html(h) | Event::InlineHtml(h) => b.html(&h),
             Event::Rule => {
                 b.close();
-                b.blocks.push(Block { kind: BlockKind::Rule, quote: b.quote, ..Default::default() });
+                b.blocks.push(Block { kind: BlockKind::Rule, quote: b.quote, groups: b.groups(), ccolor: b.ccolor(), ..Default::default() });
             }
             Event::TaskListMarker(done) => {
                 if let Some((m, _)) = b.item_start.take() {
@@ -339,12 +753,71 @@ pub fn parse(md: &str) -> Vec<Block> {
                     b.tasks += 1;
                 }
             }
-            Event::FootnoteReference(r) => b.push_text(&format!("[{r}]"), 0),
-            Event::InlineMath(t) | Event::DisplayMath(t) => b.push_text(&t, CODE),
+            Event::FootnoteReference(r) => {
+                let label = r.into_string();
+                let n = match b.fn_order.iter().position(|l| *l == label) {
+                    Some(i) => i + 1,
+                    None => {
+                        b.fn_order.push(label);
+                        if b.cur.is_none() {
+                            b.open(BlockKind::Paragraph);
+                        }
+                        let n = b.fn_order.len();
+                        if let Some(c) = b.cur.as_mut() {
+                            c.anchors.push(format!("fnref-{n}"));
+                        }
+                        n
+                    }
+                };
+                b.link.push(Some(format!("#fn-{n}")));
+                b.push_text(&obsidian::sup_number(n), 0);
+                b.link.pop();
+            }
+            Event::InlineMath(t) => b.push_text(&t, CODE),
+            Event::DisplayMath(t) => {
+                b.close();
+                b.blocks.push(Block { kind: BlockKind::Code, code: t.trim().to_owned(), lang: "math".into(), quote: b.quote, indent: b.lists.len() as u8, groups: b.groups(), ccolor: b.ccolor(), ..Default::default() });
+            }
         }
     }
+    b.settle();
+    b.end_title();
     b.close();
-    split_lines(b.blocks)
+    // footnotes at the end, numbered in the order of their first reference
+    if !b.fn_order.is_empty() {
+        b.blocks.push(Block { kind: BlockKind::Rule, ..Default::default() });
+        let order = std::mem::take(&mut b.fn_order);
+        for (i, label) in order.iter().enumerate() {
+            let n = i + 1;
+            let mut def = b.fn_defs.remove(label).unwrap_or_default();
+            if def.is_empty() {
+                def.push(Block { spans: vec![Span { text: "(missing footnote)".into(), style: DIM | EM, ..Default::default() }], ..Default::default() });
+            }
+            for d in def.iter_mut() {
+                d.indent += 1;
+            }
+            def[0].marker = format!("{n}.");
+            def[0].anchors.push(format!("fn-{n}"));
+            if let Some(last) = def.iter_mut().rev().find(|d| d.kind == BlockKind::Paragraph) {
+                last.spans.push(Span { text: " \u{2191}".into(), link: Some(format!("#fnref-{n}")), ..Default::default() });
+            }
+            b.blocks.extend(def);
+        }
+    }
+    let mut blocks = b.blocks;
+    for bl in blocks.iter_mut() {
+        bl.spans = obsidian::inline_extras(std::mem::take(&mut bl.spans));
+        for row in bl.rows.iter_mut() {
+            for cell in row.iter_mut() {
+                *cell = obsidian::inline_extras(std::mem::take(cell));
+            }
+        }
+        if bl.kind == BlockKind::Code {
+            bl.code = obsidian::restore_code(&bl.code);
+        }
+        obsidian::custom_status(bl);
+    }
+    obsidian::finish(split_lines(blocks))
 }
 
 /// One block per line of a paragraph.
@@ -362,7 +835,7 @@ fn split_lines(blocks: Vec<Block>) -> Vec<Block> {
                     lines.push(Vec::new());
                 }
                 if !part.is_empty() {
-                    lines.last_mut().unwrap().push(Span { text: part.to_owned(), style: s.style, link: s.link.clone() });
+                    lines.last_mut().unwrap().push(Span { text: part.to_owned(), style: s.style, link: s.link.clone(), color: s.color });
                 }
             }
         }
@@ -371,6 +844,11 @@ fn split_lines(blocks: Vec<Block>) -> Vec<Block> {
             if i > 0 {
                 line.marker.clear();
                 line.task = None;
+                line.status = None;
+                line.anchors.clear();
+                line.title_of = None;
+                line.fold = 0;
+                line.embeds.clear();
             }
             out.push(line);
         }
@@ -436,6 +914,11 @@ pub struct Mark {
 pub struct Colors {
     pub strong: Option<Rgb>,
     pub em: Option<Rgb>,
+    /// ==highlight==, #tag, [[wiki link]], quieter text
+    pub mark: Option<Rgb>,
+    pub tag: Option<Rgb>,
+    pub wiki: Option<Rgb>,
+    pub dim: Option<Rgb>,
 }
 
 pub fn to_markup(spans: &[Span], marks: &[Mark], gradient: Option<(Rgb, Rgb)>, colors: Colors) -> String {
@@ -525,7 +1008,7 @@ fn code_span(text: &str) -> String {
 /// must touch non-blank text on the inside to count as emphasis, so blanks stay outside.
 fn wrap_style(out: &mut String, text: &str, span: &Span, colors: Colors) {
     let core = text.trim_matches(|c: char| c == ' ' || c == '\u{00a0}');
-    if core.is_empty() || (span.style & (STRONG | EM | STRIKE) == 0 && span.link.is_none()) {
+    if core.is_empty() || (span.style & (STRONG | EM | STRIKE | MARK | TAG | WIKI | DIM | UNDER) == 0 && span.link.is_none() && span.color.is_none()) {
         out.push_str(text);
         return;
     }
@@ -544,9 +1027,23 @@ fn wrap_style(out: &mut String, text: &str, span: &Span, colors: Colors) {
         out.push_str(trail);
         return;
     }
-    let tint = if span.style & STRONG != 0 { colors.strong } else if span.style & EM != 0 { colors.em } else { None };
+    let own = if span.style & MARK != 0 {
+        colors.mark
+    } else if span.style & TAG != 0 {
+        colors.tag
+    } else if span.style & WIKI != 0 {
+        colors.wiki
+    } else if span.style & DIM != 0 {
+        colors.dim
+    } else {
+        None
+    };
+    let tint = span.color.or(own).or(if span.style & STRONG != 0 { colors.strong } else if span.style & EM != 0 { colors.em } else { None });
     if let Some(c) = tint.filter(|_| span.link.is_none()) {
         s = format!("<font color=\"#{c:06x}\">{s}</font>");
+    }
+    if span.style & (UNDER | WIKI) != 0 && span.link.is_none() {
+        s = format!("<u>{s}</u>");
     }
     if span.style & STRIKE != 0 {
         s = format!("~~{s}~~");
@@ -628,7 +1125,7 @@ mod tests {
         assert!(!b[1].cont);
         assert_eq!(b[2].plain(), "line two");
         assert!(b[2].cont);
-        assert_eq!(b[2].spans[1], Span { text: "two".into(), style: STRONG, link: None });
+        assert_eq!(b[2].spans[1], Span { text: "two".into(), style: STRONG, ..Default::default() });
         assert_eq!(b[3].kind, BlockKind::Rule);
     }
 
@@ -665,10 +1162,10 @@ mod tests {
     #[test]
     fn markup_escapes_and_styles() {
         let spans = vec![
-            Span { text: "1. *not* a list ".into(), style: 0, link: None },
-            Span { text: "bold".into(), style: STRONG, link: None },
-            Span { text: " a`b ".into(), style: CODE, link: None },
-            Span { text: "site".into(), style: 0, link: Some("https://e.x/a b".into()) },
+            Span { text: "1. *not* a list ".into(), style: 0, link: None, color: None },
+            Span { text: "bold".into(), style: STRONG, link: None, color: None },
+            Span { text: " a`b ".into(), style: CODE, link: None, color: None },
+            Span { text: "site".into(), style: 0, link: Some("https://e.x/a b".into()), color: None },
         ];
         let m = to_markup(&spans, &[], None, Colors::default());
         // CommonMark strips one blank on each side of a padded code span, so " a`b " survives intact
@@ -677,9 +1174,59 @@ mod tests {
 
     #[test]
     fn marks_split_spans() {
-        let spans = vec![Span { text: "find me here".into(), style: 0, link: None }];
+        let spans = vec![Span { text: "find me here".into(), style: 0, link: None, color: None }];
         let m = to_markup(&spans, &[Mark { start: 5, end: 7, color: 0xff0000, underline: false }], None, Colors::default());
         assert_eq!(m, "find <font color=\"#ff0000\">me</font> here");
+    }
+
+    #[test]
+    fn obsidian_extras() {
+        let md = "---\ntitle: T\ntags:\n  - a\n  - b/c\n---\n# Top\n\n> [!tip]- Folded **title**\n> Body line ^blk\n\n> [!question] Outer\n> > [!danger]\n> > Inner\n\nText[^n] and ^[inline] with ==mark== #tag \\==no\\== %%gone%% [[#Top]] [[#^blk|the block]] [[Other#Part]] H<sub>2</sub>O <kbd>Ctrl</kbd>\n\n![[#^blk]]\n\n- [>] later\n- [ ] open\n\n<details>\n<summary>More</summary>\n\nHidden\n\n</details>\n\n```query\ntag:#x\n```\n\n![pic|120](https://x/p.png)\n\n[^n]: The note.\n";
+        let b = parse(md);
+        let dump: Vec<String> = b.iter().map(|x| format!("{:?} q{} g{:?} t{:?} f{} '{}'", x.kind, x.quote, x.groups, x.title_of, x.fold, x.plain())).collect();
+        let txt = dump.join("\n");
+        // properties
+        assert_eq!(b[0].plain(), "PROPERTIES", "{txt}");
+        assert!(b[1].no_header && b[1].rows.len() == 2, "{txt}");
+        assert_eq!(spans_plain(&b[1].rows[1][1]), "#a  #b/c");
+        // heading anchor + fold
+        let top = b.iter().find(|x| x.kind == BlockKind::Heading).unwrap();
+        assert_eq!((top.anchors[0].as_str(), top.fold), ("h-top", 1));
+        // callout: title row folded, body in its group, ^blk named the body block
+        let title = b.iter().find(|x| x.plain().contains("Folded")).unwrap();
+        assert_eq!((title.fold, title.ccolor, title.quote), (2, 0x00bfbc, 1), "{txt}");
+        let id = title.title_of.unwrap();
+        let body = b.iter().find(|x| x.plain() == "Body line").unwrap();
+        assert!(body.groups.contains(&id) && body.anchors.contains(&"b-blk".to_string()), "{txt}");
+        // nested callouts: the inner one has a default title and both groups
+        let inner = b.iter().find(|x| x.plain().ends_with("Danger")).unwrap();
+        assert_eq!(inner.groups.len(), 2, "{txt}");
+        // inline extras
+        let para = b.iter().find(|x| x.plain().starts_with("Text")).unwrap();
+        let p = para.plain();
+        assert!(p.contains("Text¹ and ² with mark #tag ==no== "), "{p}");
+        assert!(!p.contains("gone") && p.contains("Top the block Other > Part H₂O Ctrl"), "{p}");
+        assert!(para.spans.iter().any(|s| s.style & MARK != 0 && s.text == "mark"));
+        assert!(para.spans.iter().any(|s| s.style & TAG != 0 && s.text == "#tag"));
+        assert!(para.spans.iter().any(|s| s.text == "Top" && s.link.as_deref() == Some("#h-top")));
+        assert!(para.spans.iter().any(|s| s.text == "the block" && s.link.as_deref() == Some("#b-blk")));
+        assert!(para.spans.iter().any(|s| s.text == "Other > Part" && s.link.is_none() && s.style & WIKI != 0));
+        assert!(para.spans.iter().any(|s| s.text == "Ctrl" && s.style & CODE != 0));
+        // the embed: a label and a copy of the whole callout (the id closes it)
+        let at = b.iter().position(|x| x.plain().contains("Block blk")).expect(&txt);
+        assert!(b[at + 1].plain().contains("Folded") && b[at + 2].plain() == "Body line", "{txt}");
+        // custom status
+        assert!(b.iter().any(|x| x.status == Some('>') && x.plain() == "later"), "{txt}");
+        // details box folded, query box, image width
+        let det = b.iter().find(|x| x.plain().contains("More")).unwrap();
+        assert_eq!(det.fold, 2);
+        assert!(b.iter().any(|x| x.plain() == "Hidden" && x.groups.contains(&det.title_of.unwrap())), "{txt}");
+        assert!(b.iter().any(|x| x.plain().contains("Embedded search")), "{txt}");
+        assert!(b.iter().any(|x| x.kind == BlockKind::Image && x.width == 120 && x.alt == "pic"), "{txt}");
+        // footnotes at the end, in order of use
+        let n1 = b.iter().position(|x| x.anchors.contains(&"fn-1".to_string())).expect(&txt);
+        assert!(b[n1].plain().starts_with("The note."), "{txt}");
+        assert!(b[n1 + 1].plain().starts_with("inline"), "{txt}");
     }
 
     #[test]

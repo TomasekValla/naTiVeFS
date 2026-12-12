@@ -54,6 +54,7 @@ Debug builds only:
 | `NATIVEFS_AUDIO_EXPORT=<file.flac>[,<n>]` | When the track is ready, applies sound preset `n` (optional) and runs "Export with these settings (FLAC)" into that file, without the save dialog. |
 | `NATIVEFS_AUDIO_LOG=1` | Logs what the sound controls send to the audio engine. |
 | `NATIVEFS_READER_FIND=<text>` | Opens Find in the reader with that text (`NATIVEFS_READER_FIND_STEP=<n>` steps to the n-th match). |
+| `NATIVEFS_READER_CLICK=<step>;<step>...` | Clicks in the reader after loading, one step every 600 ms: `#anchor` follows a link inside the document (`#h-<heading>`, `#b-<block id>`, `#fn-<n>`), `fold:<text>` folds or opens the first foldable heading or callout containing that text. |
 | `NATIVEFS_PLAYER_STATS=0..3`, `NATIVEFS_PLAYER_MENU=1..4` | Preset the video player's statistics overlay / menu. |
 | `NATIVEFS_PLAYER_UI=1` | The video player keeps its controls up. |
 | `NATIVEFS_PLAYER_FULLSCREEN=1` | The video player starts in fullscreen. |

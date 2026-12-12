@@ -52,7 +52,8 @@ export struct ReaderRow {
     even: bool,
 }
 
-// One block of the page. kind: 0 styled text, 1 heading, 2 code block, 3 rule, 4 table, 5 image, 6 plain text (TXT)
+// One block of the page. kind: 0 styled text, 1 heading, 2 code block, 3 rule, 4 table, 5 image, 6 plain text (TXT),
+// 7 hidden (inside a folded heading or callout)
 export struct ReaderBlock {
     kind: int,
     text: styled-text,
@@ -71,6 +72,16 @@ export struct ReaderBlock {
     quote: bool,
     quote-first: bool,
     quote-last: bool,
+    // a callout (or a details box, a query, an embedded part): its colour; quote depth (nested ones get more bars)
+    callout: bool,
+    qcolor: color,
+    qbg: color,
+    qbar: color,
+    qdepth: int,
+    // foldable heading / callout title: 0 no, 1 open, 2 folded
+    fold: int,
+    // Obsidian's custom task status ("/", "-", ">", "!", ...)
+    status: string,
     rows: [ReaderRow],
     col-w: [length],
     img: image,
@@ -198,6 +209,40 @@ component Checkbox inherits Rectangle {
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggled(); } }
 }
 
+// The fold arrow of a heading or a callout title (drawn: the system font may lack the triangle glyphs)
+component FoldArrow inherits Path {
+    in property <bool> open;
+    in property <color> tint;
+    width: 10px;
+    height: 10px;
+    viewbox-width: 10;
+    viewbox-height: 10;
+    commands: root.open ? "M 1.5 3.5 L 5 7 L 8.5 3.5" : "M 3.5 1.5 L 7 5 L 3.5 8.5";
+    stroke: root.tint;
+    stroke-width: 1.6px;
+}
+
+// A custom task status ([/] in progress, [-] cancelled, [>] rescheduled, [!] important, ...): the character in a box
+component StatusBox inherits Rectangle {
+    in property <string> status;
+    property <color> c: root.status == "!" ? #ff6b6b : root.status == "?" ? #f0a500 : root.status == "-" ? #8a8a8a : RP.accent;
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    border-width: 1.5px;
+    border-color: root.c;
+    background: root.status == "/" ? @linear-gradient(135deg, root.c 0%, root.c 50%, transparent 50%, transparent 100%) : transparent;
+    if root.status == "-" : Rectangle { x: 3px; width: 7px; y: 6px; height: 1.5px; background: root.c; }
+    if root.status != "/" && root.status != "-" : Text {
+        text: root.status;
+        font-size: 9px;
+        font-weight: 800;
+        color: root.c;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 export component ReaderWindow inherits Window {
     in property <string> file-name;
     // a file on this computer ("Use TVFS tools locally"): Local badge, Download = Show in folder
@@ -222,6 +267,8 @@ export component ReaderWindow inherits Window {
     // scroll target for the current search match, set by the block that holds it
     in property <int> current-block: -1;
     in property <int> reveal-seq: 0;
+    // the reveal is a jump to a link target: the block goes to the top of the view (search keeps it in view)
+    in property <bool> reveal-top: false;
     // wheel / autoscroll from Rust (same scheme as the main window)
     in-out property <length> wheel-dy;
     in-out property <bool> wheel-smooth;
@@ -248,6 +295,8 @@ export component ReaderWindow inherits Window {
     callback find-step(int);
     callback find-closed();
     callback task-toggled(int);
+    // a foldable heading or callout title was clicked (block index)
+    callback fold-toggled(int);
     callback link-clicked(string);
     callback zoom-step(int);
 
@@ -295,6 +344,10 @@ export component ReaderWindow inherits Window {
     // bring a block into view (search): `y` is its position inside the column
     function reveal(y: length, h: length) {
         let top = y + root.top-pad;
+        if (root.reveal-top) {
+            root.scroll-to(top - 24px, true);
+            return;
+        }
         if (top < root.scroll-pos + 20px || top + h > root.scroll-pos + root.view-h - 20px) {
             root.scroll-to(top - root.view-h / 3, true);
         }
@@ -412,8 +465,8 @@ export component ReaderWindow inherits Window {
                     }
                 }
                 for b[j] in ch.blocks : brow := VerticalLayout {
-                    padding-top: b.quote && !b.quote-first ? 0px : b.gap;
-                    // the quote box spans the gap between two of its blocks too
+                    padding-top: b.gap;
+                    // the quote box spans the gap between two of its blocks too (y: -gap below)
                     blk := Rectangle {
                         // the quote's .4em padding plus the .8em margin of the paragraph inside it
                         property <length> q-pad: b.font-size * 1.2;
@@ -429,17 +482,41 @@ export component ReaderWindow inherits Window {
                         if b.quote : Rectangle {
                             y: b.quote-first ? 0px : -b.gap;
                             height: parent.height + (b.quote-first ? 0px : b.gap);
-                            background: RP.quote-bg;
+                            // callouts: tinted with their colour (Obsidian: 10 %), plain quotes keep the web's purple
+                            background: b.callout ? b.qbg : RP.quote-bg;
                             border-top-right-radius: b.quote-first ? 8px : 0px;
                             border-bottom-right-radius: b.quote-last ? 8px : 0px;
-                            Rectangle { x: 0px; width: 3px; background: RP.accent2; }
+                            Rectangle { x: 0px; width: 3px; background: b.callout ? b.qbar : RP.accent2; }
+                            // a quote / callout inside another: one more bar per level
+                            for d in max(0, b.qdepth - 1) : Rectangle {
+                                x: (d + 1) * 14px + 2px;
+                                width: 2px;
+                                background: (b.callout ? b.qcolor : RP.accent2).with-alpha(0.55);
+                            }
                         }
                         HorizontalLayout {
-                            padding-left: b.indent + (b.quote ? 16px : 0px);
+                            padding-left: b.indent + (b.quote ? 16px + max(0, b.qdepth - 1) * 14px : 0px);
                             padding-right: b.quote ? 16px : 0px;
                             padding-top: (b.quote && b.quote-first ? parent.q-pad : 0px) + parent.lead;
                             padding-bottom: (b.quote && b.quote-last ? parent.q-pad : 0px) + parent.lead;
-                            opacity: b.quote ? 0.85 : 1.0;
+                            opacity: b.quote && !b.callout ? 0.85 : 1.0;
+                            // foldable heading: the arrow sits in the margin left of it (like the web's fold button)
+                            if b.kind == 1 && b.fold > 0 : Rectangle {
+                                width: 0px;
+                                FoldArrow {
+                                    x: -19px;
+                                    y: (b.font-size * 1.25 - 10px) / 2;
+                                    open: b.fold == 1;
+                                    tint: fold-ta.has-hover ? RP.hover : RP.dim;
+                                }
+                                fold-ta := TouchArea {
+                                    x: -26px;
+                                    width: 24px;
+                                    height: b.font-size * 1.25;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.fold-toggled(ch.first + j); }
+                                }
+                            }
                             // list marker (outside the text, like the web's `list-style-position: outside`)
                             if b.marker != "" : Rectangle {
                                 width: 0px;
@@ -462,6 +539,16 @@ export component ReaderWindow inherits Window {
                                     Checkbox { checked: b.task == 1; toggled => { root.task-toggled(b.task-index); } }
                                 }
                             }
+                            if b.status != "" : HorizontalLayout {
+                                horizontal-stretch: 0;
+                                padding-right: 6px;
+                                padding-top: (b.font-size * 1.3 - 13px) / 2;
+                                alignment: start;
+                                VerticalLayout {
+                                    alignment: start;
+                                    StatusBox { status: b.status; }
+                                }
+                            }
                             if b.kind == 0 || b.kind == 1 : VerticalLayout {
                                 horizontal-stretch: 1;
                                 StyledText {
@@ -475,6 +562,13 @@ export component ReaderWindow inherits Window {
                                 // h1 / h2: padding-bottom .3em / .2em and a 1px border-bottom
                                 if b.kind == 1 && b.level <= 2 : Rectangle { height: b.font-size * (b.level == 1 ? 0.3 : 0.2); }
                                 if b.kind == 1 && b.level <= 2 : Rectangle { height: 1px; background: RP.border; }
+                            }
+                            // a foldable callout's title: the arrow on its right (the whole row toggles it)
+                            if b.kind == 0 && b.fold > 0 : VerticalLayout {
+                                horizontal-stretch: 0;
+                                padding-left: 8px;
+                                alignment: center;
+                                FoldArrow { open: b.fold == 1; tint: b.callout ? b.qcolor : RP.dim; }
                             }
                             if b.kind == 2 : Rectangle {
                                 background: RP.pre;
@@ -591,6 +685,10 @@ export component ReaderWindow inherits Window {
                                 property <int> sel: b.sel-start * 100000 + b.sel-end;
                               }
                             }
+                        }
+                        if b.kind == 0 && b.fold > 0 : TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.fold-toggled(ch.first + j); }
                         }
                     }
                 }

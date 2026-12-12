@@ -282,7 +282,7 @@ struct ListState {
 }
 
 fn gradient_heading(text: &str) -> slint::private_unstable_api::re_exports::StyledText {
-    let spans = vec![Span { text: text.to_owned(), style: markdown::STRONG, link: None }];
+    let spans = vec![Span { text: text.to_owned(), style: markdown::STRONG, link: None, color: None }];
     let markup = markdown::to_markup(&spans, &[], Some((0x6c5ce7, 0x00b894)), markdown::Colors::default());
     slint::private_unstable_api::re_exports::StyledText::from_markdown(&markup)
         .unwrap_or_default()
