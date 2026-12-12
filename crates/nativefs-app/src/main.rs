@@ -1,7 +1,9 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod bg;
+mod arrange_ui;
 mod camera_ui;
+mod cards;
 mod capture;
 mod audio_controls;
 mod audio_eq;
@@ -198,6 +200,10 @@ fn apply_synced_to_ui(ui: &MainWindow, cfg: &Config, prefs: &prefs::AppPrefs) {
     let look = ui.global::<Look>();
     look.set_glass(cfg.glass);
     look.set_compact(prefs.compact);
+    if layout::arrangement() != prefs.cards {
+        layout::set_arrangement(prefs.cards);
+        layout::rearrange(ui, logical_size(ui).0);
+    }
     ui.set_motion(cfg.motion.index() as i32);
     ANIM.with(|a| {
         if let Some(a) = a.borrow_mut().as_mut() {
@@ -2113,6 +2119,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let ui = MainWindow::new()?;
+    layout::set_arrangement(prefs::load().cards);
+    arrange_ui::setup(&ui);
+    // debug builds: `NATIVEFS_ARRANGE=1` starts in Settings > Layout > Arrange cards (screenshots)
+    if crate::debug::flag("NATIVEFS_ARRANGE") {
+        layout::set_arranging(true);
+        ui.set_arranging(true);
+    }
     layout::apply(&ui, ui.get_preferred_w());
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
     let weak = ui.as_weak();
@@ -3007,7 +3020,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
                 // `NATIVEFS_MAIN_SCRIPT=close:<ms>;show:<ms>;...` closes the main window (to the tray) / opens it at
-                // those times (memory measurements of the tray state)
+                // those times (memory measurements of the tray state); `arrange-*` steps drive Settings > Arrange cards
                 #[cfg(debug_assertions)]
                 for step in crate::debug::var("NATIVEFS_MAIN_SCRIPT").unwrap_or_default().split(';') {
                     let Some((what, ms)) = step.split_once(':') else { continue };
@@ -3018,7 +3031,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         match what.as_str() {
                             "close" => ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested),
                             "show" => show_window(&ui, &shared),
-                            _ => {}
+                            "arrange-done" => ui.invoke_arrange_done(),
+                            // `arrange-step-<card>-<arrow>` / `arrange-drag-<card>-<x>-<y>`: the editor without a mouse
+                            w => {
+                                let n: Vec<i32> = w.split('-').filter_map(|p| p.parse().ok()).collect();
+                                match (w.starts_with("arrange-step-"), w.starts_with("arrange-drag-"), n.as_slice()) {
+                                    (true, _, [c, a]) => ui.invoke_arrange_step(*c, *a),
+                                    (_, true, [c, x, y]) => ui.invoke_arrange_drag(*c, *x as f32, *y as f32, 400.0, 300.0),
+                                    _ => {}
+                                }
+                            }
                         }
                     });
                 }

@@ -77,6 +77,26 @@ export struct MetricTile {
 }
 
 // A copy pill of the result box. icon: 0 doc, 1 sparkles, 2 book, 3 note, 4 check, 5 hourglass
+/// A card the arrange bar offers to add to the phone feed.
+export struct ArrangeAdd {
+    card: int,
+    name: string,
+}
+
+/// An empty column while arranging (a place to drop a card).
+export struct EmptyCol {
+    x: length,
+    w: length,
+}
+
+/// Where one main window card stands (`layout.rs`): see `place-upload` in app.slint.
+export struct CardPlace {
+    on: bool,
+    x: length,
+    w: length,
+    above: int,
+}
+
 /// One option of the expiry picker (`idx` into the expiry presets). `grey`: not possible right now (file size, free
 /// space, the host's time to midnight); options a login can never use are left out of the model by Rust.
 export struct ExpiryPill {

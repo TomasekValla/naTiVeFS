@@ -1,6 +1,6 @@
 import { QueueMetrics } from "common.slint";
 import { DeviceItem } from "camera.slint";
-import { RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, BrowserRow, CheckStat, CheckStatPair, CheckStream, Palette, Look, GlassCard, Ico, StatusChip, ModeCell, Pill, Eyebrow, TextField, ActionBtn, SmallBtn, Seg, SettingCard, Explain, ClampExplain, InfoCard, XMark, EmojiBtn, RecentRow, IconBtn, SettingRow, LibRow, CheckLabel, CheckStatCell, CheckGrid, CheckStreamCard, ProbeBtn, DashedOutline, QueueFileRow, CopyPill, PillPair, LinkBox, BatchFileRow, MetricCol, StatsTile, NumBox, Anim } from "common.slint";
+import { CardPlace, ArrangeAdd, EmptyCol, RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, BrowserRow, CheckStat, CheckStatPair, CheckStream, Palette, Look, GlassCard, Ico, StatusChip, ModeCell, Pill, Eyebrow, TextField, ActionBtn, SmallBtn, Seg, SettingCard, Explain, ClampExplain, InfoCard, XMark, EmojiBtn, RecentRow, IconBtn, SettingRow, LibRow, CheckLabel, CheckStatCell, CheckGrid, CheckStreamCard, ProbeBtn, DashedOutline, QueueFileRow, CopyPill, PillPair, LinkBox, BatchFileRow, MetricCol, StatsTile, NumBox, Anim } from "common.slint";
 // re-exported for the Rust side (structs used in callbacks / models, globals set from Rust)
 export { ReaderWindow, ReaderBlock, ReaderRow, ReaderChunk } from "reader.slint";
 export { FileWindow, ListWindow, ListFile } from "files.slint";
@@ -146,6 +146,21 @@ component BrowserChoice inherits Rectangle {
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
 }
 
+// One arrow on the label of a card being arranged (web `.arrange-handle button`).
+component ArrangeBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> shown: true;
+    callback clicked();
+    width: root.shown ? 24px : 0px;
+    visible: root.shown;
+    border-radius: 11px;
+    background: !root.enabled ? #ffffff14 : ta.has-hover ? #ffffff52 : #ffffff29;
+    opacity: root.enabled ? 1 : 0.3;
+    Text { text: root.text; color: white; font-size: 11.5px; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { root.clicked(); } }
+}
+
 // The place of one main window card (the card itself is its child). It shows only on its page / layout; while the
 // layout switches a card fades in or out (pages switch at once), and `pulse` rings it briefly (the web's `panelPulse`).
 component Slot inherits Rectangle {
@@ -164,8 +179,45 @@ component Slot inherits Rectangle {
     property <length> cx;
     property <length> cy;
     property <bool> was-shown;
-    x: root.tx + root.dx * root.flip;
-    y: root.ty + root.dy * root.flip;
+    // arranging (Settings > Layout > Arrange cards): an outline, the card no longer clickable, a label with arrows
+    // under it (`moves`: 1 left, 2 up, 4 down, 8 right, 16 remove), and the card can be dragged anywhere
+    in property <bool> arrange;
+    in property <string> label;
+    in property <int> moves;
+    // the phone feed: no left / right arrows
+    in property <bool> feed;
+    callback step(int);
+    // the dragged card's top-left in page coordinates; Rust may give it a new place on the way
+    callback drag-move(length, length);
+    callback drag-end();
+    property <bool> dragging;
+    property <length> grab-x;
+    property <length> grab-y;
+    property <length> drag-ox;
+    property <length> drag-oy;
+    animate drag-ox, drag-oy { duration: root.dragging ? 0ms : 240ms; easing: ease-out; }
+    x: root.tx + root.dx * root.flip + root.drag-ox;
+    y: root.ty + root.dy * root.flip + root.drag-oy;
+    z: root.dragging ? 10 : 0;
+    // pointer at (px, py) in the card: keep the grabbed point under it
+    function drag-to(px: length, py: length) {
+        if (!root.dragging) {
+            if (abs(px - root.grab-x) + abs(py - root.grab-y) < 6px) { return; }
+            root.dragging = true;
+        }
+        let left = root.x + px - root.grab-x;
+        let top = root.y + py - root.grab-y;
+        root.drag-move(left, top);
+        root.drag-ox = left - root.tx - root.dx * root.flip;
+        root.drag-oy = top - root.ty - root.dy * root.flip;
+    }
+    function drag-stop() {
+        if (!root.dragging) { return; }
+        root.dragging = false;
+        root.drag-ox = 0px;
+        root.drag-oy = 0px;
+        root.drag-end();
+    }
     // before the switch: where it is now (mid-glide too)
     public function capture() {
         root.cx = root.x;
@@ -174,7 +226,10 @@ component Slot inherits Rectangle {
     }
     // after the switch (new places known): glide from there; a card that comes in rises 12 px while it fades in
     public function start() {
-        if (root.was-shown && root.shown) {
+        if (root.dragging) {
+            root.dx = 0px;
+            root.dy = 0px;
+        } else if (root.was-shown && root.shown) {
             root.dx = root.cx - root.tx;
             root.dy = root.cy - root.ty;
         } else {
@@ -204,7 +259,65 @@ component Slot inherits Rectangle {
         opacity: root.pulse ? 1 : 0;
         animate opacity { duration: root.pulse ? 300ms : 600ms; easing: ease-out; }
     }
+    if root.arrange : Rectangle {
+        x: -6px;
+        y: -6px;
+        width: parent.width + 12px;
+        height: parent.height + 12px;
+        border-radius: Look.card-radius + 6px;
+        border-width: 2px;
+        border-color: root.dragging ? #2fffc4 : #2fffc48c;
+        // only while dragged (a shadow without blur would be a sharp copy of the frame)
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: root.dragging ? #0000008c : transparent;
+    }
+    // while arranging the card is a picture: this takes every click on it, and drags it
+    if root.arrange : TouchArea {
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.grab-x = self.mouse-x; root.grab-y = self.mouse-y; }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.drag-stop(); }
+        }
+        moved => { if (self.pressed) { root.drag-to(self.mouse-x, self.mouse-y); } }
+    }
+    if root.arrange : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 8px;
+        width: pill.preferred-width;
+        height: 26px;
+        border-radius: 13px;
+        background: @linear-gradient(135deg, #00b894 0%, #0a8a78 100%);
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000059;
+        pta := TouchArea {
+            mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.grab-x = parent.x + self.mouse-x; root.grab-y = parent.y + self.mouse-y; }
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.drag-stop(); }
+            }
+            moved => { if (self.pressed) { root.drag-to(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
+        }
+        pill := HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 3px;
+            spacing: 2px;
+            Text { text: "⁙  " + root.label + "  "; color: white; font-size: 11.2px; font-weight: 800; vertical-alignment: center; }
+            HorizontalLayout {
+                spacing: 2px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                ArrangeBtn { text: "◀"; enabled: Math.mod(root.moves, 2) == 1; shown: !root.feed; clicked => { root.step(1); } }
+                ArrangeBtn { text: "▲"; enabled: Math.mod(floor(root.moves / 2), 2) == 1; clicked => { root.step(2); } }
+                ArrangeBtn { text: "▼"; enabled: Math.mod(floor(root.moves / 4), 2) == 1; clicked => { root.step(4); } }
+                ArrangeBtn { text: "▶"; enabled: Math.mod(floor(root.moves / 8), 2) == 1; shown: !root.feed; clicked => { root.step(8); } }
+                ArrangeBtn { text: "✕"; enabled: true; shown: Math.mod(floor(root.moves / 16), 2) == 1; clicked => { root.step(16); } }
+            }
+        }
+    }
 }
+
 
 // The links (web `.info-cards-row`): two side by side and "Check files" under them in the notices card, a vertical
 // list of full-width rows in the links card of wide windows (there without "Check files": the File Check card is
@@ -695,6 +808,21 @@ export component MainWindow inherits Window {
     callback pick-browser(int);
     callback router-offer-answer(bool);
     callback appearance-changed();
+    // Settings > Layout > Arrange cards (the web's 13-arrange.js); the arrangement itself is Rust's (`arrange_ui.rs`)
+    in-out property <bool> arranging;
+    // per card (upload, notices, settings, recent, check, links): its arrows, see `Slot.moves`
+    in property <[int]> moves: [0, 0, 0, 0, 0, 0];
+    // cards that can be added to the phone feed, and the empty columns while arranging (places to drop a card)
+    in property <[ArrangeAdd]> arrange-adds;
+    in property <[EmptyCol]> empty-cols;
+    callback arrange-start();
+    callback arrange-done();
+    callback arrange-reset();
+    callback arrange-step(int, int);
+    callback arrange-add(int);
+    // a card dragged to (x, y) (its top-left in page coordinates; its width and height)
+    callback arrange-drag(int, length, length, length, length);
+    callback arrange-drop();
     callback update-prefs-changed();
     callback check-updates();
     callback install-update();
@@ -712,17 +840,18 @@ export component MainWindow inherits Window {
     // ── desktop layout (the web's "Desktop layout"): computed in Rust (`layout.rs`) on every resize and set here as
     // plain values, so a resize that does not change a card's width re-wraps none of its text.
     // 0 = one column, 1 = two columns, 2 = three columns (set in `set-layout`, so a switch can glide)
-    property <int> lay: 0;
+    out property <int> lay: 0;
     property <bool> big: false;
-    in property <length> left-x: 20px;
-    in property <length> left-w: 320px;
-    in property <length> mid-x: 40px;
-    in property <length> mid-w: 440px;
-    in property <length> side-x: 20px;
-    in property <length> side-w: 320px;
-    // the settings card: a page of its own below 1200 px, the left column above
-    in property <length> set-x: 40px;
-    in property <length> set-w: 440px;
+    // where each card stands (Rust, `layout.rs`, from the card arrangement shared with the web): `on` = placed on the
+    // main view, `x` / `w` = its column (for Settings / File Check when they are a page: the page's place), `above` = the
+    // cards over it in that column (bits: 1 upload, 2 notices, 4 settings, 8 recent, 16 check, 32 links, 64 "Your text")
+    in property <CardPlace> place-upload: { on: true, x: 40px, w: 440px, above: 0 };
+    in property <CardPlace> place-notices: { on: true, x: 40px, w: 440px, above: 9 };
+    in property <CardPlace> place-settings: { on: false, x: 40px, w: 440px, above: 0 };
+    in property <CardPlace> place-recent: { on: true, x: 40px, w: 440px, above: 1 };
+    in property <CardPlace> place-check: { on: false, x: 40px, w: 440px, above: 0 };
+    in property <CardPlace> place-links: { on: false, x: 40px, w: 440px, above: 0 };
+    in property <CardPlace> place-write: { on: false, x: 40px, w: 440px, above: 0 };
     // 520 px or narrower (Rust, with the geometry above)
     in property <bool> narrow;
     // card padding + the 1 px border: the web's .glass-card 40 px, compact 24 px (20 px 14 px at 520 px and below)
@@ -733,12 +862,15 @@ export component MainWindow inherits Window {
     // side cards use the web's `.side-panel` padding (32 px 28 px, compact 20 px) + the 1 px border
     property <length> side-pad-v: root.lay == 0 ? root.card-pad-v : Look.compact ? 21px : 33px;
     property <length> side-pad-h: root.lay == 0 ? root.card-pad-h : Look.compact ? 21px : 29px;
-    property <length> inner-w: root.mid-w - 2 * root.card-pad-h;
-    property <length> set-pad-v: root.lay == 2 ? root.side-pad-v : root.card-pad-v;
-    property <length> set-pad-h: root.lay == 2 ? root.side-pad-h : root.card-pad-h;
-    property <length> set-inner-w: root.set-w - 2 * root.set-pad-h;
+    property <length> inner-w: root.place-upload.w - 2 * root.card-pad-h;
+    property <length> notices-inner-w: root.place-notices.w - 2 * root.card-pad-h;
+    // Settings as a card of a wide window uses the side cards' padding
+    property <bool> set-side: root.lay >= 1 && root.place-settings.on;
+    property <length> set-pad-v: root.set-side ? root.side-pad-v : root.card-pad-v;
+    property <length> set-pad-h: root.set-side ? root.side-pad-h : root.card-pad-h;
+    property <length> set-inner-w: root.place-settings.w - 2 * root.set-pad-h;
     // Settings is shown (Rust: background fps readout, link router refresh)
-    out property <bool> settings-shown: root.page == 1 || root.lay == 2;
+    out property <bool> settings-shown: root.page == 1 || root.place-settings.on;
     // non-zero for a moment after a layout switch: cards that come in fade in (the glide itself is `flip`)
     property <duration> glide: 0ms;
     // the gear / "Check files" briefly ring a card that is always shown (the web's `panelPulse`)
@@ -749,21 +881,40 @@ export component MainWindow inherits Window {
 
     // ── scrolling: wheel input comes from Rust (winit), animated here ─────
     // the cards' places from the top: 40 px above and below the page, 18 px between stacked cards
-    property <length> page-pad: 40px;
+    out property <length> page-pad: 40px;
     property <length> stack-gap: Look.compact ? 10px : 18px;
-    property <length> recent-y: root.lay == 0 ? root.page-pad + card-main.height + root.stack-gap : root.page-pad + (root.text-side ? card-write.height + root.stack-gap : 0px);
-    property <length> info-y: root.page-pad + card-main.height + root.stack-gap + (root.lay == 0 ? card-recent.height + root.stack-gap : 0px);
-    property <length> check-y: root.lay == 0 ? root.page-pad : root.recent-y + card-recent.height + root.stack-gap;
     // File Check is for TVFS accounts (tier 1+): not shown to the host or when logged out (as on the web)
     property <bool> can-check: root.logged-in && root.tier > 0;
-    property <length> links-y: root.can-check ? root.check-y + card-chk.height + root.stack-gap : root.check-y;
+    // the room each card takes in its column (a card without content there takes none)
+    out property <length> h-upload: card-main.height + root.stack-gap;
+    out property <length> h-notices: card-info.height + root.stack-gap;
+    out property <length> h-settings: card-set.height + root.stack-gap;
+    out property <length> h-recent: card-recent.height + root.stack-gap;
+    out property <length> h-check: root.can-check ? card-chk.height + root.stack-gap : 0px;
+    out property <length> h-links: root.lay >= 1 ? card-links.height + root.stack-gap : 0px;
+    out property <length> h-write: root.text-side ? card-write.height + root.stack-gap : 0px;
+    pure function bit(above: int, b: int) -> bool { return Math.mod(floor(above / b), 2) == 1; }
+    // a card's place from the top: the cards above it in its column (heights only, so no binding goes round in circles)
+    pure function stack-y(above: int) -> length {
+        return root.page-pad
+            + (root.bit(above, 1) ? root.h-upload : 0px) + (root.bit(above, 2) ? root.h-notices : 0px)
+            + (root.bit(above, 4) ? root.h-settings : 0px) + (root.bit(above, 8) ? root.h-recent : 0px)
+            + (root.bit(above, 16) ? root.h-check : 0px) + (root.bit(above, 32) ? root.h-links : 0px)
+            + (root.bit(above, 64) ? root.h-write : 0px);
+    }
     // where the lowest shown card ends
     property <length> content-bottom:
-        root.page == 1 && root.lay < 2 ? root.page-pad + card-set.height
-        : root.page == 2 && root.lay == 0 ? root.check-y + card-chk.height
-        : root.lay == 0 ? root.info-y + card-info.height
-        : max(root.lay == 2 ? root.page-pad + card-set.height : 0px, root.info-y + card-info.height, root.links-y + card-links.height);
-    property <length> content-h: root.content-bottom + root.page-pad;
+        root.page == 1 && !root.place-settings.on ? root.page-pad + card-set.height
+        : root.page == 2 && !root.place-check.on ? root.page-pad + card-chk.height
+        : max(slot-main.ty + card-main.height,
+              root.place-notices.on ? slot-info.ty + card-info.height : 0px,
+              root.place-settings.on ? slot-set.ty + card-set.height : 0px,
+              root.place-recent.on ? slot-recent.ty + card-recent.height : 0px,
+              root.place-check.on && root.can-check ? slot-chk.ty + card-chk.height : 0px,
+              root.place-links.on && root.lay >= 1 ? slot-links.ty + card-links.height : 0px,
+              root.place-write.on && root.text-side ? slot-write.ty + card-write.height : 0px);
+    // while arranging the bar floats over the bottom: room to scroll the last card above it
+    property <length> content-h: root.content-bottom + root.page-pad + (root.arranging ? 64px : 0px);
     property <length> max-scroll: max(0px, root.content-h - root.height);
     // Rust only starts middle-button autoscroll on the page when there is something to scroll
     out property <bool> can-scroll: root.max-scroll > 0px && root.confirm-kind == 0;
@@ -794,12 +945,12 @@ export component MainWindow inherits Window {
     }
     // the gear: Settings is a page below 1200 px and always shown above
     function open-settings() {
-        if (root.lay == 2) { root.pulse-set = true; } else { root.go-page(1); }
+        if (root.place-settings.on) { root.pulse-set = true; } else { root.go-page(1); }
     }
     // "Check files": a page below 900 px, an always open card above
     function open-check() {
         if (!root.can-check) { return; }
-        if (root.lay == 0) { root.go-page(2); } else { root.pulse-chk = true; url-in.focus(); }
+        if (root.place-check.on) { root.pulse-chk = true; url-in.focus(); } else { root.go-page(2); }
     }
     // the FLIP glide of a layout switch (see `Slot`): 1 at the switch, down to 0 in 460 ms with the web's easing
     // (cubic-bezier(.2, .8, .2, 1), close to 1 - (1 - t)^4). Reads the animation clock only while it runs (idle = no frames)
@@ -823,14 +974,23 @@ export component MainWindow inherits Window {
     // Rust (`layout.rs`) picks the layout for the window width; a switch makes the cards glide to their new places
     public function set-layout(lay: int, big: bool) {
         if (lay == root.lay && big == root.big) { return; }
+        root.begin-glide();
+        root.lay = lay;
+        root.big = big;
+    }
+    // before the cards get new places (another column count, or a new arrangement): they glide there
+    public function begin-glide() {
+        if (root.flip-pending) { return; }
         slot-main.capture(); slot-write.capture(); slot-recent.capture(); slot-info.capture(); slot-links.capture(); slot-set.capture(); slot-chk.capture();
         root.flip-pending = true;
         root.glide = Anim.panel;
-        root.lay = lay;
-        root.big = big;
-        // a page whose card is now always shown goes back to the main view
-        if ((root.page == 2 && root.lay >= 1) || (root.page == 1 && root.lay == 2)) { root.go-page(0); }
-        if (root.lay == 2) { root.settings-opened(); }
+    }
+    // Rust, after new places: a page whose card is now shown goes back to the main view
+    property <bool> settings-was-on;
+    public function places-set() {
+        if ((root.page == 2 && root.place-check.on) || (root.page == 1 && root.place-settings.on)) { root.go-page(0); }
+        if (root.place-settings.on && !root.settings-was-on) { root.settings-opened(); }
+        root.settings-was-on = root.place-settings.on;
     }
 
     init => {
@@ -841,8 +1001,8 @@ export component MainWindow inherits Window {
     changed width => { Look.win-w = self.width; }
     // Rust opens pages too (tray > Settings): an always shown card is highlighted instead
     changed page => {
-        if (root.page == 1 && root.lay == 2) { root.page = 0; root.pulse-set = true; }
-        if (root.page == 2 && root.lay >= 1) { root.page = 0; root.pulse-chk = true; }
+        if (root.page == 1 && root.place-settings.on) { root.page = 0; root.pulse-set = true; }
+        if (root.page == 2 && root.place-check.on) { root.page = 0; root.pulse-chk = true; }
         if (root.page == 2 && !root.can-check) { root.page = 0; }
     }
     changed can-check => { if (!root.can-check && root.page == 2) { root.page = 0; } }
@@ -919,6 +1079,7 @@ export component MainWindow inherits Window {
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape && root.confirm-kind != 0) { root.confirm-answer(root.confirm-kind, root.confirm-id, false); root.confirm-kind = 0; return accept; }
+            if (e.text == Key.Escape && root.arranging) { root.arrange-done(); return accept; }
             if (e.text == Key.Escape && root.page != 0) { root.go-page(0); return accept; }
             // Ctrl (Cmd on macOS, which Slint reports as control) + plus / minus / 0 zoom like a browser
             if (e.modifiers.control && (e.text == "=" || e.text == "+")) { root.zoom-step(1); return accept; }
@@ -955,15 +1116,34 @@ export component MainWindow inherits Window {
                 y: -root.scroll-pos;
                 height: root.content-h;
 
+                    // while arranging: an empty column is a place to drop a card
+                    for c in root.empty-cols : Rectangle {
+                        x: c.x;
+                        y: root.page-pad;
+                        width: c.w;
+                        height: 200px;
+                        border-radius: Look.card-radius;
+                        border-width: 2px;
+                        border-color: #a29bfe8c;
+                        Text { text: "Drop a card here"; color: Palette.dim; font-size: 12.8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+
                     // ── main card ─────────────────────────────────────────────────
                     slot-main := Slot {
-                        tx: root.mid-x;
-                        ty: root.page-pad;
-                        width: root.mid-w;
+                        tx: root.place-upload.x;
+                        ty: root.stack-y(root.place-upload.above);
+                        width: root.place-upload.w;
                         height: card-main.height;
-                        shown: root.page == 0;
+                        shown: root.page == 0 && root.place-upload.on;
                         glide: root.glide;
                         flip: root.flip;
+                        arrange: root.arranging && self.shown;
+                        label: "Upload";
+                        moves: root.moves[0];
+                        feed: root.lay == 0;
+                        step(a) => { root.arrange-step(0, a); }
+                        drag-move(x, y) => { root.arrange-drag(0, x, y, self.width, self.height); }
+                        drag-end => { root.arrange-drop(); }
                     card-main := GlassCard {
                         height: lay1.preferred-height;
                         lay1 := VerticalLayout {
@@ -2038,11 +2218,11 @@ export component MainWindow inherits Window {
                     }
                     // ── "Your text" (the web's #writeCard): Text mode on a wide window, the text field big on the right
                     slot-write := Slot {
-                        tx: root.side-x;
-                        ty: root.page-pad;
-                        width: root.side-w;
+                        tx: root.place-write.x;
+                        ty: root.stack-y(root.place-write.above);
+                        width: root.place-write.w;
                         height: card-write.height;
-                        shown: root.page == 0 && root.text-side;
+                        shown: root.page == 0 && root.text-side && root.place-write.on;
                         glide: root.glide;
                         flip: root.flip;
                     card-write := GlassCard {
@@ -2075,13 +2255,20 @@ export component MainWindow inherits Window {
                     }
                     // ── recently uploaded ─────────────────────────────────────────
                     slot-recent := Slot {
-                        tx: root.lay == 0 ? root.mid-x : root.side-x;
-                        ty: root.recent-y;
-                        width: root.lay == 0 ? root.mid-w : root.side-w;
+                        tx: root.place-recent.x;
+                        ty: root.stack-y(root.place-recent.above);
+                        width: root.place-recent.w;
                         height: card-recent.height;
-                        shown: root.page == 0;
+                        shown: root.page == 0 && root.place-recent.on;
                         glide: root.glide;
                         flip: root.flip;
+                        arrange: root.arranging && self.shown;
+                        label: "Recently uploaded";
+                        moves: root.moves[3];
+                        feed: root.lay == 0;
+                        step(a) => { root.arrange-step(3, a); }
+                        drag-move(x, y) => { root.arrange-drag(3, x, y, self.width, self.height); }
+                        drag-end => { root.arrange-drop(); }
                     card-recent := GlassCard {
                         height: lay2.preferred-height;
                         lay2 := VerticalLayout {
@@ -2159,13 +2346,20 @@ export component MainWindow inherits Window {
                     }
                     // ── settings / info ───────────────────────────────────────────
                     slot-info := Slot {
-                        tx: root.mid-x;
-                        ty: root.info-y;
-                        width: root.mid-w;
+                        tx: root.place-notices.x;
+                        ty: root.stack-y(root.place-notices.above);
+                        width: root.place-notices.w;
                         height: card-info.height;
-                        shown: root.page == 0;
+                        shown: root.page == 0 && root.place-notices.on;
                         glide: root.glide;
                         flip: root.flip;
+                        arrange: root.arranging && self.shown;
+                        label: root.lay == 0 ? "Links & notices" : "Notices";
+                        moves: root.moves[1];
+                        feed: root.lay == 0;
+                        step(a) => { root.arrange-step(1, a); }
+                        drag-move(x, y) => { root.arrange-drag(1, x, y, self.width, self.height); }
+                        drag-end => { root.arrange-drop(); }
                     card-info := GlassCard {
                         height: lay3.preferred-height;
                         lay3 := VerticalLayout {
@@ -2177,7 +2371,7 @@ export component MainWindow inherits Window {
 
                             // the links (in their own card on the right in wider windows)
                             if root.lay == 0 : LinkCards {
-                                inner-w: root.inner-w;
+                                inner-w: root.notices-inner-w;
                                 show-check: root.can-check;
                                 open-link(url) => { root.open-link(url); }
                                 check => { root.open-check(); }
@@ -2293,13 +2487,20 @@ export component MainWindow inherits Window {
 
                 // ── links (900+: their own card on the right, a vertical list like the web's #linksCard) ──
                 slot-links := Slot {
-                    tx: root.side-x;
-                    ty: root.links-y;
-                    width: root.side-w;
+                    tx: root.place-links.x;
+                    ty: root.stack-y(root.place-links.above);
+                    width: root.place-links.w;
                     height: card-links.height;
-                    shown: root.page == 0 && root.lay >= 1;
+                    shown: root.page == 0 && root.lay >= 1 && root.place-links.on;
                     glide: root.glide;
                     flip: root.flip;
+                    arrange: root.arranging && self.shown;
+                    label: "Links";
+                    moves: root.moves[5];
+                    feed: root.lay == 0;
+                    step(a) => { root.arrange-step(5, a); }
+                    drag-move(x, y) => { root.arrange-drag(5, x, y, self.width, self.height); }
+                    drag-end => { root.arrange-drop(); }
                     card-links := GlassCard {
                         height: lay-lnk.preferred-height;
                         lay-lnk := VerticalLayout {
@@ -2320,14 +2521,21 @@ export component MainWindow inherits Window {
                 // ── naTiVeFS app settings (not part of the web UI) ────────
                 // a page below 1200 px, the left column above
                 slot-set := Slot {
-                    tx: root.set-x;
-                    ty: root.page-pad;
-                    width: root.set-w;
+                    tx: root.place-settings.x;
+                    ty: root.stack-y(root.place-settings.above);
+                    width: root.place-settings.w;
                     height: card-set.height;
-                    shown: root.page == 1 || root.lay == 2;
+                    shown: root.page == 1 || (root.page == 0 && root.place-settings.on);
                     glide: root.glide;
                     pulse: root.pulse-set;
                     flip: root.flip;
+                    arrange: root.arranging && self.shown;
+                    label: "Settings";
+                    moves: root.moves[2];
+                    feed: root.lay == 0;
+                    step(a) => { root.arrange-step(2, a); }
+                    drag-move(x, y) => { root.arrange-drag(2, x, y, self.width, self.height); }
+                    drag-end => { root.arrange-drop(); }
                     card-set := GlassCard {
                         height: lay-app.preferred-height;
                         lay-app := VerticalLayout {
@@ -2339,7 +2547,7 @@ export component MainWindow inherits Window {
 
                             HorizontalLayout {
                                 spacing: 12px;
-                                if root.lay != 2 : VerticalLayout {
+                                if !root.place-settings.on : VerticalLayout {
                                     alignment: center;
                                     IconBtn {
                                         src: @image-url("../../../assets/img/icon-back.svg");
@@ -2425,10 +2633,28 @@ export component MainWindow inherits Window {
                                                 picked(i) => { Look.compact = i == 1; root.appearance-changed(); }
                                             }
                                         }
-                                        Explain { text: "Compact = less space around and between the cards, so more fits on the screen without scrolling."; }
-                                        // `.layout-reset`: back to the default layout (later also moved cards)
+                                        Explain { text: "Compact = less space around and between the cards, so more fits on the screen without scrolling. Arrange cards = put each card where you want it (on wide windows into any column)."; }
+                                        // `.layout-reset`: back to the default layout (spacing and the card arrangement)
                                         HorizontalLayout {
                                             alignment: start;
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: al.preferred-width + 20px;
+                                                height: al.preferred-height + 8px;
+                                                border-radius: 8px;
+                                                border-width: 1px;
+                                                border-color: ala.has-hover ? Palette.accent : Palette.border;
+                                                animate border-color { duration: Anim.fast; }
+                                                al := Text {
+                                                    text: "Arrange cards";
+                                                    font-size: 11.84px;
+                                                    font-weight: 700;
+                                                    color: ala.has-hover ? Palette.text : Palette.dim;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                ala := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.go-page(0); root.arrange-start(); } }
+                                            }
                                             Rectangle {
                                                 width: rl.preferred-width + 20px;
                                                 height: rl.preferred-height + 8px;
@@ -2444,7 +2670,7 @@ export component MainWindow inherits Window {
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                 }
-                                                rla := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Look.compact = false; root.appearance-changed(); } }
+                                                rla := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Look.compact = false; root.appearance-changed(); root.arrange-reset(); } }
                                             }
                                         }
                                     }
@@ -3043,14 +3269,21 @@ export component MainWindow inherits Window {
 
                 // ── File Check (the web's check view): a page below 900 px, always open on the right above ──
                 slot-chk := Slot {
-                    tx: root.lay == 0 ? root.mid-x : root.side-x;
-                    ty: root.check-y;
-                    width: root.lay == 0 ? root.mid-w : root.side-w;
+                    tx: root.place-check.x;
+                    ty: root.stack-y(root.place-check.above);
+                    width: root.place-check.w;
                     height: card-chk.height;
-                    shown: root.can-check && (root.lay == 0 ? root.page == 2 : root.page == 0);
+                    shown: root.can-check && (root.page == 2 || (root.page == 0 && root.place-check.on));
                     glide: root.glide;
                     pulse: root.pulse-chk;
                     flip: root.flip;
+                    arrange: root.arranging && self.shown;
+                    label: "File Check";
+                    moves: root.moves[4];
+                    feed: root.lay == 0;
+                    step(a) => { root.arrange-step(4, a); }
+                    drag-move(x, y) => { root.arrange-drag(4, x, y, self.width, self.height); }
+                    drag-end => { root.arrange-drop(); }
                     card-chk := GlassCard {
                         height: lay-chk.preferred-height;
                         lay-chk := VerticalLayout {
@@ -3064,7 +3297,7 @@ export component MainWindow inherits Window {
                                 spacing: 12px;
                                 HorizontalLayout {
                                     spacing: 12px;
-                                    if root.lay == 0 : VerticalLayout {
+                                    if !root.place-check.on : VerticalLayout {
                                         alignment: center;
                                         IconBtn {
                                             src: @image-url("../../../assets/img/icon-back.svg");
@@ -3266,6 +3499,39 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // ── arranging the cards: the bar (hint, cards to add to the phone feed, Reset, Done) ──
+    if root.arranging : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 18px;
+        width: min(bar.preferred-width, parent.width - 24px);
+        height: bar.preferred-height;
+        border-radius: 18px;
+        background: Palette.light ? #fffffff2 : #0a0e14eb;
+        border-width: 1px;
+        border-color: Palette.border;
+        drop-shadow-blur: 50px;
+        drop-shadow-offset-y: 18px;
+        drop-shadow-color: #00000080;
+        TouchArea { }
+        bar := HorizontalLayout {
+            padding: 10px;
+            padding-left: 18px;
+            spacing: 10px;
+            if root.arrange-adds.length == 0 && root.width > 520px : Text {
+                text: "Drag the cards, or use the arrows";
+                color: Palette.dim;
+                font-size: 12.8px;
+                vertical-alignment: center;
+            }
+            for a in root.arrange-adds : SmallBtn {
+                label: "+ " + a.name;
+                clicked => { root.arrange-add(a.card); }
+            }
+            SmallBtn { label: "Reset"; clicked => { root.arrange-reset(); } }
+            SmallBtn { label: "Done"; clicked => { root.arrange-done(); } }
         }
     }
 

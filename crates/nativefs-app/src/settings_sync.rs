@@ -44,6 +44,11 @@ pub fn snapshot(cfg: &Config, prefs: &AppPrefs, base: &Map<String, Value>) -> Ma
     m.insert("tvfs_voice_gain".into(), s(&((prefs.voice_level * 100.0).round() as i32).clamp(0, 200).to_string()));
     m.insert("tvfs_tvfs_users_only_mode_enabled".into(), flag(cfg.tvfs_users_only));
     m.insert("tvfs_notify".into(), flag(cfg.notify_done));
+    // the default arrangement has no key (like the web)
+    match prefs.cards.to_web() {
+        Some(v) => m.insert("tvfs_card_layout".into(), s(&v)),
+        None => m.remove("tvfs_card_layout"),
+    };
     m
 }
 
@@ -103,6 +108,8 @@ pub fn apply(client: &Map<String, Value>, cfg: &mut Config, prefs: &mut AppPrefs
     if let Some(v) = get("tvfs_notify").filter(|v| *v == "1" || *v == "0") {
         cfg.notify_done = v == "1";
     }
+    // no key = the default arrangement (the web removes it on Reset)
+    prefs.cards = get("tvfs_card_layout").map(crate::cards::Arrangement::from_web).unwrap_or_default();
     let after = (cfg.clone(), *prefs);
     // compare the synced parts only (Config has no PartialEq)
     snapshot(&before.0, &before.1, &Map::new()) != snapshot(&after.0, &after.1, &Map::new())
