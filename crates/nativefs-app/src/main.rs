@@ -1059,6 +1059,24 @@ fn show_login(weak: &Weak<MainWindow>, shared: &Shared, message: String) {
     });
 }
 
+/// A NOT FINISHED row must not outlive its upload (like the web's `pruneSettledResumes`): the local record is only
+/// removed when "complete" is answered, so a computer that slept or lost the network right then kept it although the
+/// server finished the file. A record whose upload the server no longer lists as pending (finished, deleted or swept)
+/// is dropped; one saved in the last minute stays (the server caches its list for a few seconds).
+fn prune_settled_resumes(shared: &Shared, pending: &[tvfs_core::models::PendingUpload]) {
+    let now = now_ms();
+    let active = shared.active_run.lock().unwrap().clone();
+    let store = shared.uploader.resume_store();
+    for (key, rec) in store.list(now) {
+        let Some(id) = &rec.upload_id else { continue };
+        let running = active.as_ref().is_some_and(|r| r.is_active_key(&key) || r.is_active_upload(id));
+        if running || now - rec.saved_at < 60_000 || pending.iter().any(|p| p.upload_id == *id) {
+            continue;
+        }
+        store.remove(&key);
+    }
+}
+
 /// Fetch status, sync the recent list when the server says it changed, push to the UI.
 async fn refresh(shared: &Arc<Shared>, weak: &Weak<MainWindow>) -> Result<(), Error> {
     let t0 = Instant::now();
@@ -1099,6 +1117,7 @@ async fn refresh(shared: &Arc<Shared>, weak: &Weak<MainWindow>) -> Result<(), Er
         None
     };
     *shared.pending.lock().unwrap() = status.pending_uploads.clone();
+    prune_settled_resumes(shared, &status.pending_uploads);
     // opens / plays of own files and the TVFS totals: accounts only, at most once a minute (like the web)
     let stats_due = status.tier > 0 && shared.stats_at.lock().unwrap().is_none_or(|at| at.elapsed() > Duration::from_secs(60));
     if stats_due {
