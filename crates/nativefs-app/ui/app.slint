@@ -91,7 +91,7 @@ component VoiceMicSelect inherits Rectangle {
             drop-shadow-color: #000000a0;
             clip: true;
             Flickable {
-                viewport-height: lst.preferred-height;
+                content-height: lst.preferred-height;
                 lst := VerticalLayout {
                     padding: 4px;
                     for d in root.items : Rectangle {
@@ -1783,7 +1783,7 @@ export component MainWindow inherits Window {
                                     changed active => {
                                         if (self.active >= 0 && animation-tick() - self.user-t > 4s) {
                                             self.glide = 260ms;
-                                            pf-fl.viewport-y = -clamp((self.active - 2) * 20px, 0px, max(0px, pf-fl.viewport-height - pf-fl.height));
+                                            pf-fl.content-y = -clamp((self.active - 2) * 20px, 0px, max(0px, pf-fl.content-height - pf-fl.height));
                                         }
                                     }
                                     Timer {
@@ -1792,21 +1792,21 @@ export component MainWindow inherits Window {
                                         triggered => { pf-list.glide = 0ms; }
                                     }
                                     pf-box := Rectangle {
-                                        height: min(pf-fl.viewport-height, 152px);
-                                        property <bool> scrolls: pf-fl.viewport-height > self.height + 1px;
+                                        height: min(pf-fl.content-height, 152px);
+                                        property <bool> scrolls: pf-fl.content-height > self.height + 1px;
                                         pf-fl := Flickable {
                                             width: pf-box.width - (pf-box.scrolls ? 8px : 0px);
-                                            viewport-height: root.per-file.length * 20px - 6px;
-                                            animate viewport-y { duration: pf-list.glide; easing: ease-out; }
+                                            content-height: root.per-file.length * 20px - 6px;
+                                            animate content-y { duration: pf-list.glide; easing: ease-out; }
                                             flicked => { pf-list.glide = 0ms; pf-list.user-t = animation-tick(); }
                                             for pf[i] in root.per-file : HorizontalLayout {
-                                                property <length> top: i * 20px + pf-fl.viewport-y;
+                                                property <length> top: i * 20px + pf-fl.content-y;
                                                 y: i * 20px;
                                                 width: pf-fl.width;
                                                 height: 14px;
                                                 spacing: 8px;
                                                 // soft edges where more rows are hidden above / below
-                                                opacity: min(pf-fl.viewport-y < -1px ? clamp((self.top + 7px) / 18px, 0.12, 1) : 1, pf-fl.viewport-y > pf-fl.height - pf-fl.viewport-height + 1px ? clamp((pf-fl.height - self.top - 7px) / 18px, 0.12, 1) : 1);
+                                                opacity: min(pf-fl.content-y < -1px ? clamp((self.top + 7px) / 18px, 0.12, 1) : 1, pf-fl.content-y > pf-fl.height - pf-fl.content-height + 1px ? clamp((pf-fl.height - self.top - 7px) / 18px, 0.12, 1) : 1);
                                                 Text { width: 100px; text: pf.name; font-size: 11.2px; color: Palette.dim; overflow: elide; vertical-alignment: center; }
                                                 Rectangle {
                                                     horizontal-stretch: 1;
@@ -1833,8 +1833,8 @@ export component MainWindow inherits Window {
                                         if pf-box.scrolls : Rectangle {
                                             x: pf-box.width - 4px;
                                             width: 4px;
-                                            height: max(16px, pf-box.height * pf-box.height / pf-fl.viewport-height);
-                                            y: (pf-box.height - self.height) * (-pf-fl.viewport-y / max(1px, pf-fl.viewport-height - pf-fl.height));
+                                            height: max(16px, pf-box.height * pf-box.height / pf-fl.content-height);
+                                            y: (pf-box.height - self.height) * (-pf-fl.content-y / max(1px, pf-fl.content-height - pf-fl.height));
                                             border-radius: 2px;
                                             background: #8c8ca073;
                                         }

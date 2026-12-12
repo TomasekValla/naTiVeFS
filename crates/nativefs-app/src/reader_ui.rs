@@ -143,17 +143,8 @@ fn save_ticks(url: &str, ticks: &HashMap<usize, bool>) {
 }
 
 fn styled(markup: &str, fallback: &str) -> StyledText {
-    StyledText::parse_interpolated::<StyledText>(markup, &[]).unwrap_or_else(|_| {
-        // should not happen (all text is escaped); show the plain text rather than nothing
-        let mut esc = String::new();
-        for c in fallback.chars() {
-            if c.is_ascii_punctuation() {
-                esc.push('\\');
-            }
-            esc.push(c);
-        }
-        StyledText::parse_interpolated::<StyledText>(&esc, &[]).unwrap_or_default()
-    })
+    // should not fail (all text is escaped); show the plain text rather than nothing
+    StyledText::from_markdown(markup).unwrap_or_else(|_| StyledText::from_plain_text(fallback))
 }
 
 /// Open `content` in a reader window (an already open reader of the same file comes to the front).

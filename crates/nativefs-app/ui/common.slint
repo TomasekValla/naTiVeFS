@@ -224,6 +224,8 @@ export component GlassCard inherits Rectangle {
         width: parent.width - 30px;
         height: parent.height - 30px;
         border-radius: root.border-radius;
+        // Slint 1.19 casts a shadow only from a shape with a background (hidden here by the frosted layer above)
+        background: black;
         drop-shadow-color: Palette.shadow;
         drop-shadow-blur: 70px;
         drop-shadow-offset-y: 30px;
