@@ -38,6 +38,81 @@ pub fn snapshots<C: slint::ComponentHandle + 'static>(window: &C, name: &str) {
     }
 }
 
+thread_local! {
+    /// The main window's logical width, for the slow frames of `frame_tick`.
+    pub static FRAME_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// `NATIVEFS_FRAME_PROFILE=1`: the main window's frames, printed once a second while it draws: how many, the longest
+/// gap between two frames and the drawing time (average / longest). Fed from its rendering notifier.
+pub fn frame_tick(state: &slint::RenderingState) {
+    use std::cell::RefCell;
+    use std::time::Instant;
+    #[derive(Default)]
+    struct Stats {
+        begin: Option<Instant>,
+        last: Option<Instant>,
+        since: Option<Instant>,
+        frames: u32,
+        gaps: Vec<f64>,
+        draw_sum: f64,
+        draw_max: f64,
+    }
+    thread_local! {
+        static ON: bool = flag("NATIVEFS_FRAME_PROFILE");
+        static S: RefCell<Stats> = RefCell::new(Stats::default());
+    }
+    if !ON.with(|o| *o) {
+        return;
+    }
+    let now = Instant::now();
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        match state {
+            slint::RenderingState::BeforeRendering => {
+                // a pause of over half a second starts a new measuring second
+                if s.last.is_none_or(|l| now.duration_since(l).as_secs_f64() > 0.5) {
+                    *s = Stats { since: Some(now), ..Default::default() };
+                } else if let Some(l) = s.last {
+                    let gap = now.duration_since(l).as_secs_f64() * 1000.0;
+                    s.gaps.push(gap);
+                }
+                s.last = Some(now);
+                s.begin = Some(now);
+            }
+            slint::RenderingState::AfterRendering => {
+                if let Some(b) = s.begin.take() {
+                    let d = now.duration_since(b).as_secs_f64() * 1000.0;
+                    if d > 6.0 {
+                        eprintln!("slow frame {d:.1} ms at width {:.0}", FRAME_WIDTH.with(|w| w.get()));
+                    }
+                    s.frames += 1;
+                    s.draw_sum += d;
+                    s.draw_max = s.draw_max.max(d);
+                }
+                if s.since.is_some_and(|t| now.duration_since(t).as_secs_f64() >= 1.0) {
+                    let mut g = std::mem::take(&mut s.gaps);
+                    g.sort_by(|a, b| a.total_cmp(b));
+                    let pct = |q: f64| g.get(((g.len() as f64 - 1.0) * q).round().max(0.0) as usize).copied().unwrap_or(0.0);
+                    let over = g.iter().filter(|x| **x > 20.0).count();
+                    eprintln!(
+                        "frames {} gap median {:.1} p95 {:.1} max {:.1} ms (>20 ms: {}) draw avg {:.2} max {:.2} ms",
+                        s.frames,
+                        pct(0.5),
+                        pct(0.95),
+                        pct(1.0),
+                        over,
+                        s.draw_sum / s.frames.max(1) as f64,
+                        s.draw_max
+                    );
+                    *s = Stats { since: Some(now), last: s.last, ..Default::default() };
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
 /// A debug switch is set (to anything); always `false` in release builds.
 pub fn flag(name: &str) -> bool {
     cfg!(debug_assertions) && std::env::var_os(name).is_some()

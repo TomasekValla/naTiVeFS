@@ -105,7 +105,7 @@ pub fn apply(ui: &MainWindow, width: f32) {
         return;
     }
     let g = compute_for(width, ui.get_text_side());
-    // switch first: Slint starts the glide and fixes the page before the new places arrive
+    // switch first: Slint notes where the cards are and fixes the page before the new places arrive
     ui.invoke_set_layout(g.lay, g.big);
     ui.set_left_x(g.left_x);
     ui.set_left_w(g.left_w);
@@ -116,6 +116,8 @@ pub fn apply(ui: &MainWindow, width: f32) {
     ui.set_set_x(g.set_x);
     ui.set_set_w(g.set_w);
     ui.set_narrow(g.narrow);
+    // after a switch: the cards glide from where they were to these places
+    ui.invoke_flip_go();
 }
 
 #[cfg(test)]

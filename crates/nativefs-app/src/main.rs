@@ -1786,6 +1786,7 @@ fn on_window_event(ui: &MainWindow, shared: &Arc<Shared>, w: &slint::Window, ev:
             look.set_win_h(size.height as f32 / sf);
             // the cards' places for the new width, before Slint lays out and draws the first frame at that size
             layout::apply(ui, size.width as f32 / sf);
+            crate::debug::FRAME_WIDTH.with(|w| w.set(size.width as f32 / sf));
             EventResult::Propagate
         }
         // drag & drop of files / folders anywhere on the window (the web: on the drop zone)
@@ -2904,6 +2905,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let (shared, weak) = (shared.clone(), weak.clone());
         ui.window().set_rendering_notifier(move |state, _| {
+            crate::debug::frame_tick(&state);
             if let slint::RenderingState::AfterRendering = state {
                 schedule_backdrop(&weak, &shared);
             }

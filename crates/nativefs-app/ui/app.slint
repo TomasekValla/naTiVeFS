@@ -152,12 +152,47 @@ component Slot inherits Rectangle {
     in property <bool> shown;
     in property <duration> glide;
     in property <bool> pulse;
-    opacity: root.shown ? 1 : 0;
+    // its place in the layout, and the web's FLIP glide on a layout switch: the card stands at its new place at once and
+    // only an offset that shrinks to zero (`flip` 1 -> 0) moves it there from where it was. A resize that goes on after
+    // the switch so moves it with the layout right away; animating x / y instead made every resize step restart the
+    // glide towards a new place, and the cards trailed behind the window edge.
+    in property <length> tx;
+    in property <length> ty;
+    in property <float> flip;
+    property <length> dx;
+    property <length> dy;
+    property <length> cx;
+    property <length> cy;
+    property <bool> was-shown;
+    x: root.tx + root.dx * root.flip;
+    y: root.ty + root.dy * root.flip;
+    // before the switch: where it is now (mid-glide too)
+    public function capture() {
+        root.cx = root.x;
+        root.cy = root.y;
+        root.was-shown = root.fade > 0.01;
+    }
+    // after the switch (new places known): glide from there; a card that comes in rises 12 px while it fades in
+    public function start() {
+        if (root.was-shown && root.shown) {
+            root.dx = root.cx - root.tx;
+            root.dy = root.cy - root.ty;
+        } else {
+            root.dx = 0px;
+            root.dy = root.shown ? 12px : 0px;
+        }
+    }
     // a card that a layout switch shows fades in; one it hides goes at once (like the web): fading out while it
     // glided to its new place, it slid under the other cards and showed through them
-    animate opacity { duration: root.glide > 0ms && root.shown ? Anim.fade : 0ms; easing: ease-out; }
-    visible: self.opacity > 0;
+    property <float> fade: root.shown ? 1 : 0;
+    animate fade { duration: root.glide > 0ms && root.shown ? Anim.fade : 0ms; easing: ease-out; }
+    // A hidden card keeps opacity 1, not 0 (Slint 1.16, FemtoVG): below 1 the card is drawn through a cached layer, and
+    // a layer made while the card was hidden is empty and stays cached until the opacity is exactly 1 again. A card
+    // that faded in was so blank for the whole fade and then popped in (measured; at a fixed 0.6 it never showed).
+    opacity: root.fade > 0 ? root.fade : 1;
+    visible: root.fade > 0;
     @children
+    // (no `visible` here: with it the ring is drawn through a layer and hits the same cached empty layer)
     Rectangle {
         x: -3px;
         y: -3px;
@@ -167,7 +202,6 @@ component Slot inherits Rectangle {
         border-width: 3px;
         border-color: Palette.good;
         opacity: root.pulse ? 1 : 0;
-        visible: self.opacity > 0;
         animate opacity { duration: root.pulse ? 300ms : 600ms; easing: ease-out; }
     }
 }
@@ -705,7 +739,7 @@ export component MainWindow inherits Window {
     property <length> set-inner-w: root.set-w - 2 * root.set-pad-h;
     // Settings is shown (Rust: background fps readout, link router refresh)
     out property <bool> settings-shown: root.page == 1 || root.lay == 2;
-    // cards glide while this is non-zero (a layout switch); a resize within one layout moves them at once
+    // non-zero for a moment after a layout switch: cards that come in fade in (the glide itself is `flip`)
     property <duration> glide: 0ms;
     // the gear / "Check files" briefly ring a card that is always shown (the web's `panelPulse`)
     property <bool> pulse-set;
@@ -767,9 +801,30 @@ export component MainWindow inherits Window {
         if (!root.can-check) { return; }
         if (root.lay == 0) { root.go-page(2); } else { root.pulse-chk = true; url-in.focus(); }
     }
+    // the FLIP glide of a layout switch (see `Slot`): 1 at the switch, down to 0 in 460 ms with the web's easing
+    // (cubic-bezier(.2, .8, .2, 1), close to 1 - (1 - t)^4). Reads the animation clock only while it runs (idle = no frames)
+    property <bool> flipping;
+    property <bool> flip-pending;
+    property <duration> flip-start;
+    property <float> flip: root.flipping ? pow(1 - clamp((animation-tick() - root.flip-start) / 460ms, 0, 1), 4) : 0;
+    Timer {
+        interval: 40ms;
+        running: root.flipping;
+        triggered => { if (animation-tick() - root.flip-start >= 460ms) { root.flipping = false; } }
+    }
+    // Rust calls this after a switch, once the new places are set (`layout.rs`)
+    public function flip-go() {
+        if (!root.flip-pending) { return; }
+        root.flip-pending = false;
+        slot-main.start(); slot-write.start(); slot-recent.start(); slot-info.start(); slot-links.start(); slot-set.start(); slot-chk.start();
+        root.flip-start = animation-tick();
+        root.flipping = true;
+    }
     // Rust (`layout.rs`) picks the layout for the window width; a switch makes the cards glide to their new places
     public function set-layout(lay: int, big: bool) {
         if (lay == root.lay && big == root.big) { return; }
+        slot-main.capture(); slot-write.capture(); slot-recent.capture(); slot-info.capture(); slot-links.capture(); slot-set.capture(); slot-chk.capture();
+        root.flip-pending = true;
         root.glide = Anim.panel;
         root.lay = lay;
         root.big = big;
@@ -901,14 +956,14 @@ export component MainWindow inherits Window {
                 height: root.content-h;
 
                     // ── main card ─────────────────────────────────────────────────
-                    Slot {
-                        x: root.mid-x;
-                        y: root.page-pad;
+                    slot-main := Slot {
+                        tx: root.mid-x;
+                        ty: root.page-pad;
                         width: root.mid-w;
                         height: card-main.height;
                         shown: root.page == 0;
                         glide: root.glide;
-                        animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                        flip: root.flip;
                     card-main := GlassCard {
                         height: lay1.preferred-height;
                         lay1 := VerticalLayout {
@@ -1982,14 +2037,14 @@ export component MainWindow inherits Window {
                     }
                     }
                     // ── "Your text" (the web's #writeCard): Text mode on a wide window, the text field big on the right
-                    Slot {
-                        x: root.side-x;
-                        y: root.page-pad;
+                    slot-write := Slot {
+                        tx: root.side-x;
+                        ty: root.page-pad;
                         width: root.side-w;
                         height: card-write.height;
                         shown: root.page == 0 && root.text-side;
                         glide: root.glide;
-                        animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                        flip: root.flip;
                     card-write := GlassCard {
                         height: lay-yt.preferred-height;
                         lay-yt := VerticalLayout {
@@ -2019,14 +2074,14 @@ export component MainWindow inherits Window {
                     }
                     }
                     // ── recently uploaded ─────────────────────────────────────────
-                    Slot {
-                        x: root.lay == 0 ? root.mid-x : root.side-x;
-                        y: root.recent-y;
+                    slot-recent := Slot {
+                        tx: root.lay == 0 ? root.mid-x : root.side-x;
+                        ty: root.recent-y;
                         width: root.lay == 0 ? root.mid-w : root.side-w;
                         height: card-recent.height;
                         shown: root.page == 0;
                         glide: root.glide;
-                        animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                        flip: root.flip;
                     card-recent := GlassCard {
                         height: lay2.preferred-height;
                         lay2 := VerticalLayout {
@@ -2103,14 +2158,14 @@ export component MainWindow inherits Window {
                     }
                     }
                     // ── settings / info ───────────────────────────────────────────
-                    Slot {
-                        x: root.mid-x;
-                        y: root.info-y;
+                    slot-info := Slot {
+                        tx: root.mid-x;
+                        ty: root.info-y;
                         width: root.mid-w;
                         height: card-info.height;
                         shown: root.page == 0;
                         glide: root.glide;
-                        animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                        flip: root.flip;
                     card-info := GlassCard {
                         height: lay3.preferred-height;
                         lay3 := VerticalLayout {
@@ -2237,14 +2292,14 @@ export component MainWindow inherits Window {
                 }
 
                 // ── links (900+: their own card on the right, a vertical list like the web's #linksCard) ──
-                Slot {
-                    x: root.side-x;
-                    y: root.links-y;
+                slot-links := Slot {
+                    tx: root.side-x;
+                    ty: root.links-y;
                     width: root.side-w;
                     height: card-links.height;
                     shown: root.page == 0 && root.lay >= 1;
                     glide: root.glide;
-                    animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    flip: root.flip;
                     card-links := GlassCard {
                         height: lay-lnk.preferred-height;
                         lay-lnk := VerticalLayout {
@@ -2264,15 +2319,15 @@ export component MainWindow inherits Window {
 
                 // ── naTiVeFS app settings (not part of the web UI) ────────
                 // a page below 1200 px, the left column above
-                Slot {
-                    x: root.set-x;
-                    y: root.page-pad;
+                slot-set := Slot {
+                    tx: root.set-x;
+                    ty: root.page-pad;
                     width: root.set-w;
                     height: card-set.height;
                     shown: root.page == 1 || root.lay == 2;
                     glide: root.glide;
                     pulse: root.pulse-set;
-                    animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    flip: root.flip;
                     card-set := GlassCard {
                         height: lay-app.preferred-height;
                         lay-app := VerticalLayout {
@@ -2987,15 +3042,15 @@ export component MainWindow inherits Window {
                 }
 
                 // ── File Check (the web's check view): a page below 900 px, always open on the right above ──
-                Slot {
-                    x: root.lay == 0 ? root.mid-x : root.side-x;
-                    y: root.check-y;
+                slot-chk := Slot {
+                    tx: root.lay == 0 ? root.mid-x : root.side-x;
+                    ty: root.check-y;
                     width: root.lay == 0 ? root.mid-w : root.side-w;
                     height: card-chk.height;
                     shown: root.can-check && (root.lay == 0 ? root.page == 2 : root.page == 0);
                     glide: root.glide;
                     pulse: root.pulse-chk;
-                    animate x, y { duration: self.opacity > 0.01 ? root.glide : 0ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    flip: root.flip;
                     card-chk := GlassCard {
                         height: lay-chk.preferred-height;
                         lay-chk := VerticalLayout {

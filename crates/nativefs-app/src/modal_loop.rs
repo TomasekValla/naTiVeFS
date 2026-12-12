@@ -6,8 +6,10 @@
 //! `new_events`). So during a drag the layout glide stood still and then jumped, timers (the moving background, the
 //! end of the glide) stopped, and anything kept up to date by a `changed` handler kept its old value.
 //!
-//! While that loop runs, a Win32 timer (the system loop does dispatch timer messages) does that step and asks for a
-//! frame. The window procedure is wrapped the classic way (`SetWindowLongPtrW`): the comctl32 subclass functions are
+//! While that loop runs, a small thread waits for each refresh of the screen (`DwmFlush`) and posts a message to the
+//! window; the system loop dispatches it, and the window procedure does that step and asks for a frame. So the frames
+//! of a drag come in the monitor's rhythm (measured before, with a Win32 timer: ~120 frames/s on a high refresh rate monitor with
+//! 8-17 ms between frames, uneven). The timer stays as a fallback in case the compositor does not answer. The window procedure is wrapped the classic way (`SetWindowLongPtrW`): the comctl32 subclass functions are
 //! only exported by name from its version 6, which needs an application manifest. Other systems have no such loop:
 //! no-op there.
 
@@ -15,23 +17,66 @@
 mod imp {
     use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use slint::winit_030::WinitWindowAccessor;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Dwm::DwmFlush;
     use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_INTERNALPAINT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, KillTimer, SetTimer, SetWindowLongPtrW, GWLP_WNDPROC, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-        WM_NCDESTROY, WM_TIMER, WNDPROC,
+        CallWindowProcW, KillTimer, PostMessageW, SetTimer, SetWindowLongPtrW, GWLP_WNDPROC, WM_APP, WM_ENTERSIZEMOVE,
+        WM_EXITSIZEMOVE, WM_NCDESTROY, WM_TIMER, WNDPROC,
     };
 
     const TIMER_ID: usize = 0x6e66_6d6d;
-    /// About one frame; Windows rounds timers up to its tick (usually 15.6 ms), resize steps add frames between.
+    /// The fallback timer (Windows rounds it up to its tick, usually 15.6 ms).
     const TICK_MS: u32 = 8;
+    /// Posted by the refresh thread once per screen refresh.
+    const WM_VSYNC_TICK: u32 = WM_APP + 0x3a7;
+
+    /// The refresh thread of a window's running move / size loop.
+    struct Pacer {
+        running: Arc<AtomicBool>,
+        /// a tick is posted and not handled yet (never more than one in the queue)
+        pending: Arc<AtomicBool>,
+    }
 
     thread_local! {
         /// The window procedure each hooked window had before (winit's), by window handle.
         static PREVIOUS: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+        static PACERS: RefCell<HashMap<isize, Pacer>> = RefCell::new(HashMap::new());
+    }
+
+    fn start_pacer(hwnd: HWND) {
+        let key = hwnd.0 as isize;
+        let (running, pending) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let (r, p) = (running.clone(), pending.clone());
+        let spawned = std::thread::Builder::new().name("resize-vsync".into()).spawn(move || {
+            while r.load(Ordering::Relaxed) {
+                // SAFETY: plain call; waits for the compositor's next frame. An error (no compositor) ends the thread
+                // and leaves the fallback timer.
+                if unsafe { DwmFlush() }.is_err() {
+                    break;
+                }
+                if r.load(Ordering::Relaxed) && !p.swap(true, Ordering::AcqRel) {
+                    // SAFETY: posting to a window handle is safe even if the window is gone (the call just fails).
+                    if unsafe { PostMessageW(Some(HWND(key as *mut _)), WM_VSYNC_TICK, WPARAM(0), LPARAM(0)) }.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        if spawned.is_ok() {
+            PACERS.with(|m| m.borrow_mut().insert(key, Pacer { running, pending }));
+        }
+    }
+
+    fn stop_pacer(hwnd: HWND) {
+        if let Some(p) = PACERS.with(|m| m.borrow_mut().remove(&(hwnd.0 as isize))) {
+            p.running.store(false, Ordering::Relaxed);
+        }
     }
 
     fn tick(hwnd: HWND) {
@@ -53,9 +98,21 @@ mod imp {
                 unsafe {
                     SetTimer(Some(hwnd), TIMER_ID, TICK_MS, None);
                 }
+                stop_pacer(hwnd);
+                start_pacer(hwnd);
             }
             WM_TIMER if wp.0 == TIMER_ID => {
-                tick(hwnd);
+                // the fallback only while no refresh thread runs
+                if !PACERS.with(|m| m.borrow().contains_key(&key)) {
+                    tick(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_VSYNC_TICK => {
+                if let Some(p) = PACERS.with(|m| m.borrow().get(&key).map(|p| p.pending.clone())) {
+                    p.store(false, Ordering::Release);
+                    tick(hwnd);
+                }
                 return LRESULT(0);
             }
             WM_EXITSIZEMOVE => {
@@ -63,8 +120,10 @@ mod imp {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TIMER_ID);
                 }
+                stop_pacer(hwnd);
             }
             WM_NCDESTROY => {
+                stop_pacer(hwnd);
                 PREVIOUS.with(|p| p.borrow_mut().remove(&key));
             }
             _ => {}

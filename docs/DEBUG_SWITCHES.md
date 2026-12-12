@@ -28,6 +28,7 @@ Debug builds only:
 | `NATIVEFS_AUDIO_SNAPSHOT=<file.png>[,<ms>][;...]` | The same for the audio player window. |
 | `NATIVEFS_READER_SNAPSHOT=<file.png>[,<ms>][;...]` | The same for the reader window. |
 | `NATIVEFS_READER_AI=partly\|fully` | The reader shows the "Written with AI" note on any file (local files have no reader page to carry it). |
+| `NATIVEFS_FRAME_PROFILE=1` | Main window frame timings once a second while it draws (frames, gap median / p95 / max, drawing time) and every frame that takes over 6 ms with the window width. For optimized measurements build a release-like profile with debug assertions (`--profile relprof` with `--config 'profile.relprof.inherits="release"' --config 'profile.relprof.debug-assertions=true'`). |
 | `NATIVEFS_MEM_REPORT=<s>` | Prints the Rust heap (live and peak MB) every `<s>` seconds; debug builds count every allocation. What the app's own code holds, apart from the graphics driver and system libraries. |
 | `NATIVEFS_MAIN_SCRIPT=close:<ms>;show:<ms>;...` | Closes the main window (to the tray) / opens it again at those times (memory measurements of the tray state). |
 | `NATIVEFS_PLAIN_HIDE=1` | Closing to the tray only hides the main window instead of destroying its native window (the old behaviour, for comparisons). |
