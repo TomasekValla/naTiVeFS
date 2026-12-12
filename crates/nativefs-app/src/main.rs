@@ -32,6 +32,7 @@ mod reader_ui;
 mod thumbs;
 mod tray;
 mod media_keys;
+mod math;
 mod mermaid;
 mod modal_loop;
 mod updater;

@@ -402,6 +402,9 @@ struct RowSpec {
     status: slint::SharedString,
     /// image width from the file (0 = the image's own)
     img_hint: f32,
+    /// a formula: drawn for the default text size, scaled by this (0 = as drawn); shown centred
+    img_scale: f32,
+    center: bool,
     col_w: Vec<f32>,
     rows: Vec<(Vec<StyledText>, bool, bool)>,
     img_src: String,
@@ -429,7 +432,7 @@ struct RowInputs {
     folds: HashMap<usize, bool>,
     /// Width of the text column (for the height estimate).
     col_w: f32,
-    /// Mermaid blocks the renderer could not draw (shown as code).
+    /// Mermaid diagrams and formulas the renderers could not draw (shown as code).
     bad_diagrams: std::collections::HashSet<String>,
 }
 
@@ -446,7 +449,7 @@ fn row_inputs(rd: &Reader) -> RowInputs {
         ticks: rd.ticks.clone(),
         folds: rd.folds.clone(),
         col_w: rd.window.get_column_w().max(200.0),
-        bad_diagrams: rd.images.iter().filter(|(k, v)| v.is_none() && k.starts_with("mermaid:")).map(|(k, _)| k.clone()).collect(),
+        bad_diagrams: rd.images.iter().filter(|(k, v)| v.is_none() && (k.starts_with("mermaid:") || k.starts_with("math:"))).map(|(k, _)| k.clone()).collect(),
     }
 }
 
@@ -625,6 +628,14 @@ fn make_rows(inp: &RowInputs) -> Vec<RowSpec> {
                     let markup = markdown::to_markup(&spans, &marks_for(i, None), Some((ACCENT, rgb_mix(ACCENT, ACCENT2, reach))), Colors::default());
                     rs.text = styled(&markup, &b.plain());
                 }
+                BlockKind::Code if crate::math::is_math(&b.lang) && !inp.bad_diagrams.contains(&crate::math::key(&b.code, inp.light)) => {
+                    // a display formula as a picture, centred (until it is drawn: its source)
+                    rs.kind = 5;
+                    rs.alt = b.code.as_str().into();
+                    rs.img_src = crate::math::key(&b.code, inp.light);
+                    rs.img_scale = SIZES[inp.size];
+                    rs.center = true;
+                }
                 BlockKind::Code if crate::mermaid::is_mermaid(&b.lang) && !inp.bad_diagrams.contains(&crate::mermaid::key(&b.code, inp.light)) => {
                     // drawn as a picture (until it is drawn: its name in place of the picture)
                     rs.kind = 5;
@@ -773,6 +784,7 @@ fn spec_to_block(s: RowSpec, images: &HashMap<String, Option<Image>>) -> ReaderB
         sel_end: s.sel_end,
         lh: s.lh,
         code_styled: s.code_styled,
+        center: s.center,
         ..Default::default()
     };
     if s.kind == 4 {
@@ -790,6 +802,10 @@ fn spec_to_block(s: RowSpec, images: &HashMap<String, Option<Image>>) -> ReaderB
             rb.has_img = true;
             rb.img_w = img.w;
             rb.img_h = img.h;
+            if s.img_scale > 0.0 {
+                rb.img_w *= s.img_scale;
+                rb.img_h *= s.img_scale;
+            }
             // ![alt|200](src): never wider than the image itself
             if s.img_hint > 0.0 && s.img_hint < img.w {
                 rb.img_h = img.h * s.img_hint / img.w.max(1.0);
@@ -1041,16 +1057,24 @@ fn apply_built(weak: slint::Weak<ReaderWindow>, gen: u64, specs: Vec<RowSpec>) {
     }
 }
 
-/// Draw the document's Mermaid diagrams for the current theme (in the background; the page is built again when they are
-/// drawn). A diagram the renderer cannot draw stays as its code block.
+/// Draw the document's Mermaid diagrams and display formulas for the current theme (in the background; the page is
+/// built again when they are drawn). One the renderers cannot draw stays as its code block.
 fn load_diagrams(r: &Rc<RefCell<Reader>>) {
     let rd = r.borrow();
     let light = rd.light;
-    let mut codes: Vec<String> = rd
+    let mut codes: Vec<(bool, String)> = rd
         .blocks
         .iter()
-        .filter(|b| b.kind == BlockKind::Code && crate::mermaid::is_mermaid(&b.lang) && !rd.images.contains_key(&crate::mermaid::key(&b.code, light)))
-        .map(|b| b.code.clone())
+        .filter(|b| b.kind == BlockKind::Code)
+        .filter_map(|b| {
+            if crate::mermaid::is_mermaid(&b.lang) && !rd.images.contains_key(&crate::mermaid::key(&b.code, light)) {
+                Some((false, b.code.clone()))
+            } else if crate::math::is_math(&b.lang) && !rd.images.contains_key(&crate::math::key(&b.code, light)) {
+                Some((true, b.code.clone()))
+            } else {
+                None
+            }
+        })
         .collect();
     codes.sort();
     codes.dedup();
@@ -1058,12 +1082,23 @@ fn load_diagrams(r: &Rc<RefCell<Reader>>) {
         return;
     }
     let bg = if light { 0xfafafa } else { 0x111111 };
+    let fg = if light { 0x1a1a1a } else { 0xe8e8e8 };
     let scale = rd.window.window().scale_factor();
     let weak = rd.window.as_weak();
     drop(rd);
     let _ = std::thread::Builder::new().name("reader-diagrams".into()).spawn(move || {
-        let drawn: Vec<(String, Option<crate::mermaid::Raster>)> =
-            codes.into_iter().map(|c| (crate::mermaid::key(&c, light), crate::mermaid::render(&c, light, bg, scale))).collect();
+        // formulas are drawn for the largest text size, so a bigger text size stays sharp
+        let big = SIZES[SIZES.len() - 1];
+        let drawn: Vec<(String, Option<crate::mermaid::Raster>)> = codes
+            .into_iter()
+            .map(|(math, c)| {
+                if math {
+                    (crate::math::key(&c, light), crate::math::render(&c, fg, scale * big))
+                } else {
+                    (crate::mermaid::key(&c, light), crate::mermaid::render(&c, light, bg, scale))
+                }
+            })
+            .collect();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(w) = weak.upgrade() else { return };
             let Some(r) = find(&w) else { return };
@@ -1156,6 +1191,7 @@ fn run_search(rd: &mut Reader) {
             match b.kind {
                 // a drawn diagram has no text to mark
                 BlockKind::Code if crate::mermaid::is_mermaid(&b.lang) && matches!(rd.images.get(&crate::mermaid::key(&b.code, rd.light)), Some(Some(_))) => {}
+                BlockKind::Code if crate::math::is_math(&b.lang) && matches!(rd.images.get(&crate::math::key(&b.code, rd.light)), Some(Some(_))) => {}
                 BlockKind::Paragraph | BlockKind::Heading | BlockKind::Code => {
                     for (s, e) in markdown::find_all(&b.plain(), &q) {
                         rd.hits.push(Hit { block: i, cell: None, start: s, end: e });

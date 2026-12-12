@@ -75,3 +75,8 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
 - The expiry picker follows the account's rules from `GET /api/config` exactly like the web: options a login can never use
   are not shown, options blocked only for now (file size, free space, the host's time to midnight) are greyed out; the
   server applies the same rules itself.
+- Reader math: `$$` blocks and ```` ```math ```` fences are drawn with RaTeX (pure Rust, KaTeX-compatible, KaTeX fonts built
+  in as outlines, so no system font and no download) and rasterized with resvg like the Mermaid diagrams; a formula RaTeX
+  cannot read stays as its source. Inline `$formulas$` are written as text with Unicode symbols (`ceil(x)`, `x²`, `α ≤ β`)
+  because a Slint text line cannot hold a picture; only symbols the common UI fonts draw are used, anything else shows the
+  TeX source. The web reader uses KaTeX for both.

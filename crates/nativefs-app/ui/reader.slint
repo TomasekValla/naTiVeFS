@@ -86,6 +86,8 @@ export struct ReaderBlock {
     col-w: [length],
     img: image,
     has-img: bool,
+    // a display formula: centred
+    center: bool,
     img-w: length,
     img-h: length,
     alt: string,
@@ -642,7 +644,7 @@ export component ReaderWindow inherits Window {
                                 }
                             }
                             if b.kind == 5 : HorizontalLayout {
-                                alignment: start;
+                                alignment: b.center ? LayoutAlignment.center : LayoutAlignment.start;
                                 if b.has-img : Rectangle {
                                     width: min(b.img-w, root.col-w - b.indent);
                                     height: self.width * (b.img-h / max(1px, b.img-w));

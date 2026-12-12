@@ -1,0 +1,44 @@
+KaTeX fonts in the naTiVeFS reader (math)
+=========================================
+
+The reader draws formulas with the KaTeX fonts, built into the app through the ratex-katex-fonts crate
+(RaTeX, MIT). Its notice:
+
+    KaTeX font files (KaTeX_*.ttf)
+    ================================
+    
+    These TrueType fonts are taken from the KaTeX project:
+      https://github.com/KaTeX/KaTeX
+    
+    They are licensed under the SIL Open Font License, Version 1.1. The full
+    license text is in OFL.txt in this directory.
+    
+    KaTeX's own MIT license applies to its software, not to the font binaries;
+    font licensing follows OFL as described in KaTeX's documentation and
+    upstream repository.
+
+The SIL Open Font License 1.1 text is the same as in OFL-JetBrainsMono.txt in this folder.
+
+The KaTeX font build (https://github.com/KaTeX/katex-fonts) is under this license:
+
+    The MIT License (MIT)
+    
+    Copyright (c) 2018 Khan Academy
+    
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+    
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+    
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.

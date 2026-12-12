@@ -29,6 +29,11 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 # draws the diagrams with the system fonts (Slint's SVG loader has none); the same resvg Slint already uses
 resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+# math ($$ blocks) in the reader: pure Rust, KaTeX-compatible LaTeX -> SVG with the KaTeX fonts built in (no chemistry)
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
 # native "open file / folder" dialogs (xdg-desktop-portal on Linux, no GTK)
 rfd = "0.17"
 opener = "0.8"

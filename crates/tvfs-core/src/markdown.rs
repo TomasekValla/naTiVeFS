@@ -6,6 +6,7 @@
 //! (`to_markup`), which only knows bold / italic / strikethrough / code / links / underline / colour.
 
 mod obsidian;
+mod tex;
 
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
@@ -773,7 +774,13 @@ pub fn parse(md: &str) -> Vec<Block> {
                 b.push_text(&obsidian::sup_number(n), 0);
                 b.link.pop();
             }
-            Event::InlineMath(t) => b.push_text(&t, CODE),
+            // inline formulas as text where they read well as text (the reader has no pictures inside a line)
+            // ("$10 ... `$x$`": a code span wins over math that would cross it, as on the web: the text stays as written)
+            Event::InlineMath(t) if t.contains('`') => b.push_text(&format!("${t}$"), 0),
+            Event::InlineMath(t) => match tex::to_text(&t) {
+                Some(text) => b.push_text(&text, EM),
+                None => b.push_text(&t, CODE),
+            },
             Event::DisplayMath(t) => {
                 b.close();
                 b.blocks.push(Block { kind: BlockKind::Code, code: t.trim().to_owned(), lang: "math".into(), quote: b.quote, indent: b.lists.len() as u8, groups: b.groups(), ccolor: b.ccolor(), ..Default::default() });
