@@ -32,6 +32,14 @@ curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/
 curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless-mini
 ```
 
+**Android (Termux):** the same headless client on the phone, for uploads from the terminal or an AI agent running in Termux. Installs to `$PREFIX/bin`, no root.
+
+```bash
+pkg install curl
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless-mini
+```
+
 ```powershell
 # Windows
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -Headless

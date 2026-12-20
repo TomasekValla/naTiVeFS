@@ -30,7 +30,7 @@ impl Client {
     pub fn with_base(base: &str) -> Result<Self> {
         let base = Url::parse(base)?;
         let jar = Arc::new(Jar::default());
-        let http = reqwest::Client::builder()
+        let http = crate::dns::apply(reqwest::Client::builder())
             .cookie_provider(Arc::clone(&jar))
             .user_agent(concat!("naTiVeFS/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))

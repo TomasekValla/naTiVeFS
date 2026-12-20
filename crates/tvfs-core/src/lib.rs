@@ -5,6 +5,7 @@ pub mod client;
 pub mod ai_help;
 pub mod config;
 pub mod content;
+pub mod dns;
 pub mod error;
 pub mod fmt;
 pub mod hosts;

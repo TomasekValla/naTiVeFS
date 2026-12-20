@@ -68,7 +68,7 @@ pub fn parse_tag(tag: &str) -> Option<Version> {
 }
 
 fn http() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
+    Ok(crate::dns::apply(reqwest::Client::builder())
         .user_agent(concat!("naTiVeFS/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(60))
         .build()?)
@@ -208,7 +208,7 @@ pub async fn download_verified(
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<String> {
     // no overall time limit here (a large file on a slow line), only for a connection that stops answering
-    let client = reqwest::Client::builder()
+    let client = crate::dns::apply(reqwest::Client::builder())
         .user_agent(concat!("naTiVeFS/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(30))
         .read_timeout(std::time::Duration::from_secs(60))

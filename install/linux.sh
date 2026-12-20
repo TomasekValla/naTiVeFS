@@ -7,6 +7,7 @@
 #                                   servers: one static file, no root, no package manager (~/.local/bin, or
 #                                   /usr/local/bin when run as root)
 #   ... | sh -s -- --headless-mini  the same without the interface (smallest; AI agents and scripts)
+# Termux (Android): only the headless builds exist there; --headless is the default and they go to $PREFIX/bin.
 set -eu
 
 REPO=TomasekValla/naTiVeFS
@@ -21,6 +22,13 @@ for a in "$@"; do
         *) printf 'naTiVeFS: unknown option %s (use --portable, --headless or --headless-mini)\n' "$a" >&2; exit 1 ;;
     esac
 done
+termux=0
+case "${PREFIX:-}" in *com.termux*) termux=1 ;; esac
+[ -n "${TERMUX_VERSION:-}" ] && termux=1
+if [ "$termux" = 1 ] && [ -z "$headless" ]; then
+    [ "$portable" = 1 ] && printf 'naTiVeFS: the app does not run in Termux; installing the command line client instead.\n'
+    headless=headless-no-app
+fi
 [ -n "$headless" ] && portable=1
 
 say() { printf '%s\n' "$*"; }
@@ -148,12 +156,13 @@ case "$result" in
     verified) say "Signature verified." ;;
     mismatch) die "the signature does NOT match: this file is not the published naTiVeFS. Nothing was installed." ;;
     error) die "the signature could not be checked (no temporary folder could be created). Nothing was installed." ;;
-    *) warn_unverified "$result" "e.g. sudo apt install minisign / sudo dnf install minisign / sudo pacman -S minisign" ;;
+    *) if [ "$termux" = 1 ]; then hint="pkg install minisign"; else hint="e.g. sudo apt install minisign / sudo dnf install minisign / sudo pacman -S minisign"; fi
+       warn_unverified "$result" "$hint" ;;
 esac
 
 if [ -n "$headless" ]; then
     # root (containers, servers): /usr/local/bin is on PATH everywhere; a user: ~/.local/bin
-    if [ "$(id -u)" = 0 ]; then dest=/usr/local/bin; else dest="$HOME/.local/bin"; fi
+    if [ "$termux" = 1 ]; then dest="$PREFIX/bin"; elif [ "$(id -u)" = 0 ]; then dest=/usr/local/bin; else dest="$HOME/.local/bin"; fi
     mkdir -p "$dest" "$tmp/x"
     tar -xzf "$tmp/$file" -C "$tmp/x"
     [ -f "$tmp/x/nativefs-cli" ] || die "$file holds no nativefs-cli. Nothing was installed."

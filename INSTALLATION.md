@@ -65,6 +65,17 @@ The files themselves are in [Releases](https://github.com/TomasekValla/naTiVeFS/
 
 Without a desktop there is no system credential store, so the login is saved in `~/.config/nativefs/session.json`, readable by your user only (like `gh` or `ssh` keep theirs). `nativefs-cli status` shows where it is, `nativefs-cli logout` removes it. The normal app and CLI do the same when the credential store does not work; `NATIVEFS_LOGIN_STORE=file` or `=keyring` picks one. For scripts: `printf '%s\n' "$PASSWORD" | nativefs-cli login --user <name> --password-stdin`.
 
+### Android (Termux)
+
+In [Termux](https://termux.dev) the Linux arm64 headless client runs as it is: for uploads from the phone's terminal or for an AI agent running there. The same script sees Termux, picks the headless build (`--headless` unless `--headless-mini` is given) and installs it to `$PREFIX/bin`, no root needed.
+
+```bash
+pkg install curl
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless
+```
+
+Android has no `/etc/resolv.conf`, so the client asks the DNS servers from Termux's `$PREFIX/etc/resolv.conf` itself (public ones when that is missing). To check the signature, `pkg install minisign` first (Termux's OpenSSL also works). The login is kept in `~/.config/nativefs/session.json` inside Termux.
+
 ## macOS (Apple Silicon)
 
 ```bash
