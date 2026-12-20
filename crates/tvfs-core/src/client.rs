@@ -184,6 +184,11 @@ impl Client {
         Self::json(self.http.get(self.endpoint("api/hosts")?)).await
     }
 
+    /// `GET /api/instance`: the server's name (a self-hosted TVFS has its own). Older servers have no such route.
+    pub async fn instance_info(&self) -> Result<crate::instance::ServerInfo> {
+        Self::json(self.http.get(self.endpoint("api/instance")?)).await
+    }
+
     pub async fn status(&self) -> Result<Status> {
         Self::json(self.http.get(self.endpoint("api/status")?)).await
     }

@@ -79,6 +79,7 @@ naTiVeFS is still young, and more optimisation is coming in later versions.
 
 - Run it without arguments for a full-screen interface: log in, pick files, upload, copy links, recent uploads, settings. `--theme dark|light|auto` picks the colours.
 - Without the interface: `nativecli login` (also over SSH; the password is not shown), `nativecli status`, `nativecli logout`. Servers without a desktop have no credential store, so the login goes to a file only your user can read.
+- Your own TVFS: naTiVeFS works with a self-hosted TVFS too. Add it in Settings > Server, or `nativecli login --instance files.example.com`; `nativecli instance` lists the servers, `nativecli instance use <server>` switches. The logins of the other servers stay saved.
 - AI agents use a non-interactive, two-step mode that needs an existing login and never asks for credentials: `nativecli up <file>... [--expire 7d] [--json]` prints a summary, a public-upload notice and a one-time code; running it again with `--confirm <CODE>` uploads. `nativecli get <link>` downloads, `nativecli rm <id>` deletes (two steps too). `nativecli --ai-help` prints instructions to give to an agent.
 
 ## Platforms

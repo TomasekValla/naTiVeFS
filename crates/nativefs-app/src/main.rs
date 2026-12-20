@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod bg;
+mod servers_ui;
 mod arrange_ui;
 mod camera_ui;
 mod cards;
@@ -2724,6 +2725,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    servers_ui::install(&ui, &shared);
     {
         let weak = ui.as_weak();
         ui.on_copy_ai_help(move || {

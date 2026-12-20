@@ -21,7 +21,14 @@ fn store_text(store: &Store) -> String {
     }
 }
 
-pub fn login(user: Option<String>, password_stdin: bool) -> i32 {
+pub fn login(user: Option<String>, password_stdin: bool, instance: Option<String>) -> i32 {
+    // `--instance`: save the server and use it from now on (before anything talks to a server)
+    if let Some(q) = instance {
+        if let Err(e) = crate::instances::switch_to(&q) {
+            eprintln!("naTiVeFS-cli: {e}");
+            return EXIT_USAGE;
+        }
+    }
     let stdin = std::io::stdin();
     let user = match user {
         Some(u) => u,
@@ -81,11 +88,14 @@ pub fn login(user: Option<String>, password_stdin: bool) -> i32 {
         let client = Client::new().map_err(|e| e.to_string())?;
         client.login(&user, &pass, true).await.map_err(|e| if e.is_auth() { "Wrong username or password.".to_owned() } else { e.to_string() })?;
         let token = client.session_token().ok_or("The server did not start a session.")?;
-        session::save(&StoredSession { username: user.clone(), token }).map_err(|e| format!("Logged in, but the login could not be saved: {e}"))
+        let store = session::save(&StoredSession { username: user.clone(), token }).map_err(|e| format!("Logged in, but the login could not be saved: {e}"))?;
+        crate::instances::keep_active().map_err(|e| format!("Logged in, but the server could not be saved as the one in use: {e}"))?;
+        crate::instances::remember_name(&client).await;
+        Ok(store)
     });
     match r {
         Ok(store) => {
-            println!("Logged in as {user}. The login is saved in {} and shared with the naTiVeFS app.", store_text(&store));
+            println!("Logged in as {user} on {}. The login is saved in {} and shared with the naTiVeFS app.", crate::instances::current_label(), store_text(&store));
             EXIT_OK
         }
         Err(e) => {
@@ -134,7 +144,7 @@ pub fn status(as_json: bool) -> i32 {
         if as_json {
             println!("{}", json!({ "status": "not_logged_in" }));
         } else {
-            println!("Not logged in. Run: naTiVeFS-cli login");
+            println!("Not logged in on {}. Run: naTiVeFS-cli login", crate::instances::current_label());
         }
         return EXIT_NOT_LOGGED_IN;
     };
@@ -164,13 +174,14 @@ pub fn status(as_json: bool) -> i32 {
             json!({
                 "status": match valid { Some(true) => "logged_in", Some(false) => "expired", None => "unknown" },
                 "username": s.username,
+                "instance": tvfs_core::base_url(),
                 "store": if file.is_some() { "file" } else { "keyring" },
                 "error": check.as_ref().err().filter(|e| *e != "expired"),
             })
         );
     } else {
         match valid {
-            Some(true) => println!("Logged in as {} (login saved in {store}).", s.username),
+            Some(true) => println!("Logged in as {} on {} (login saved in {store}).", s.username, crate::instances::current_label()),
             Some(false) => println!("The saved login of {} has expired. Run: naTiVeFS-cli login", s.username),
             None => println!("Saved login: {} (in {store}); could not check it with the server: {}", s.username, check.unwrap_err()),
         }

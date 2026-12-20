@@ -1,6 +1,6 @@
 import { QueueMetrics } from "common.slint";
 import { DeviceItem } from "camera.slint";
-import { CardPlace, ArrangeAdd, EmptyCol, RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, BrowserRow, CheckStat, CheckStatPair, CheckStream, Palette, Look, GlassCard, Ico, StatusChip, ModeCell, Pill, Eyebrow, TextField, ActionBtn, SmallBtn, Seg, SettingCard, Explain, ClampExplain, InfoCard, XMark, EmojiBtn, RecentRow, IconBtn, SettingRow, LibRow, CheckLabel, CheckStatCell, CheckGrid, CheckStreamCard, ProbeBtn, DashedOutline, QueueFileRow, CopyPill, PillPair, LinkBox, BatchFileRow, MetricCol, StatsTile, NumBox, Anim } from "common.slint";
+import { ServerRow, CardPlace, ArrangeAdd, EmptyCol, RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, BrowserRow, CheckStat, CheckStatPair, CheckStream, Palette, Look, GlassCard, Ico, StatusChip, ModeCell, Pill, Eyebrow, TextField, ActionBtn, SmallBtn, Seg, SettingCard, Explain, ClampExplain, InfoCard, XMark, EmojiBtn, RecentRow, IconBtn, SettingRow, LibRow, CheckLabel, CheckStatCell, CheckGrid, CheckStreamCard, ProbeBtn, DashedOutline, QueueFileRow, CopyPill, PillPair, LinkBox, BatchFileRow, MetricCol, StatsTile, NumBox, Anim } from "common.slint";
 // re-exported for the Rust side (structs used in callbacks / models, globals set from Rust)
 export { ReaderWindow, ReaderBlock, ReaderRow, ReaderChunk } from "reader.slint";
 export { FileWindow, ListWindow, ListFile } from "files.slint";
@@ -9,7 +9,7 @@ export { PlayerWindow, TrackItem, StatRow } from "player.slint";
 export { CameraWindow, DeviceItem } from "camera.slint";
 export { AudioWindow, OutputDevice, BufferedRange, KnobData, PresetChip, PresetLine, EqTick, EqCurve, EqPoint, EqCol, EqMenuItem } from "audio.slint";
 export { VoicePlayerWindow } from "voice_player.slint";
-export { RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, CheckStat, CheckStatPair, CheckStream, Palette, Look }
+export { ServerRow, RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, CheckStat, CheckStatPair, CheckStream, Palette, Look }
 
 // the voice recorder's buttons (web: 14 px radius, 12 x 16 padding, red primary)
 component VoiceBtn inherits Rectangle {
@@ -494,6 +494,13 @@ export component MainWindow inherits Window {
     // index into Off / 30 / 60 / Monitor
     in-out property <int> motion: 3;
     in-out property <bool> update-beta: false;
+    // TVFS servers (settings): the original and the self-hosted ones; switching restarts the app
+    in property <[ServerRow]> servers;
+    in property <bool> server-custom: false;
+    in property <string> server-name;
+    in-out property <string> server-add-url;
+    in property <string> server-status;
+    in property <bool> server-busy: false;
     in-out property <bool> update-auto: true;
     in property <bool> update-busy: false;
     in property <string> update-status;
@@ -799,6 +806,9 @@ export component MainWindow inherits Window {
     callback save-settings(bool, string);
     // copies the onboarding text for AI agents (how to upload with naTiVeFS-cli)
     callback copy-ai-help();
+    callback server-add(string);
+    callback server-use(string);
+    callback server-forget(string);
     callback startup-changed(bool, bool);
     callback router-toggle(bool);
     callback file-menus-changed(bool);
@@ -1858,6 +1868,10 @@ export component MainWindow inherits Window {
                                 Eyebrow { text: "ACCESS"; }
                                 if !root.logged-in : VerticalLayout {
                                     spacing: 10px;
+                                    if root.server-custom : Text {
+                                        text: "Server: " + root.server-name + " (change it in Settings)";
+                                        font-size: 11.52px; font-weight: 600; color: Palette.dim; wrap: word-wrap;
+                                    }
                                     TextField { placeholder: "Username"; value <=> root.username; }
                                     TextField {
                                         placeholder: "Access password";
@@ -3146,6 +3160,55 @@ export component MainWindow inherits Window {
                                         TextField { placeholder: "Browser command (e.g. brave)"; value <=> root.browser-cmd; accepted => { root.save-settings(root.close-to-tray, root.browser-cmd); } }
                                         HorizontalLayout { alignment: start; SmallBtn { label: "Save"; clicked => { root.save-settings(root.close-to-tray, root.browser-cmd); } } }
                                         ClampExplain { text: root.browser-examples; }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: Look.compact ? 8px : 12px;
+                                Eyebrow { text: "SERVER"; }
+                                SettingCard {
+                                    height: lay-srv.preferred-height;
+                                    lay-srv := VerticalLayout {
+                                        padding-top: Look.compact ? 11px : 16px;
+                                        padding-bottom: Look.compact ? 11px : 16px;
+                                        padding-left: Look.compact ? 14px : 18px;
+                                        padding-right: Look.compact ? 14px : 18px;
+                                        spacing: Look.compact ? 8px : 10px;
+                                        for s in root.servers : HorizontalLayout {
+                                            spacing: 8px;
+                                            min-height: 23px;
+                                            Text {
+                                                text: (s.active ? "\u{25CF} " : "\u{25CB} ") + s.label;
+                                                horizontal-stretch: 1;
+                                                font-size: 12.8px;
+                                                font-weight: s.active ? 800 : 600;
+                                                color: s.active ? Palette.text : Palette.dim;
+                                                vertical-alignment: center;
+                                                wrap: word-wrap;
+                                            }
+                                            Text { text: s.logged ? "logged in" : ""; font-size: 10.88px; font-weight: 600; color: Palette.good; vertical-alignment: center; }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                if !s.active : SmallBtn { label: "Use"; clicked => { root.server-use(s.url); } }
+                                                if !s.active && !s.original : SmallBtn { label: "Forget"; danger: true; clicked => { root.server-forget(s.url); } }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            TextField {
+                                                height: 40px;
+                                                placeholder: "Add a self-hosted TVFS: files.example.com";
+                                                value <=> root.server-add-url;
+                                                accepted => { if (!root.server-busy) { root.server-add(root.server-add-url); } }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SmallBtn { label: root.server-busy ? "Checking\u{2026}" : "Add"; clicked => { if (!root.server-busy) { root.server-add(root.server-add-url); } } }
+                                            }
+                                        }
+                                        if root.server-status != "" : Text { text: root.server-status; font-size: 11.52px; font-weight: 600; color: Palette.text; wrap: word-wrap; }
+                                        ClampExplain { text: "naTiVeFS works with the original TVFS and with any self-hosted TVFS. One server is used at a time; switching restarts the app, and the logins of the others stay saved, so switching back needs no new login. The command line client shares this choice."; }
                                     }
                                 }
                             }

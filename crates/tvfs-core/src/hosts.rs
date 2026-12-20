@@ -36,7 +36,8 @@ pub fn session_origins(base: &Url) -> Vec<Url> {
     out
 }
 
-/// Hosts the server announces later (`GET /api/hosts`) are accepted only under this domain.
+/// Hosts the original TVFS announces later (`GET /api/hosts`) are accepted only under this domain. A self-hosted
+/// instance the user chose may name any host for its pages and files.
 const SERVER_HOST_SUFFIX: &str = ".tomasekvalla.cz";
 
 static SERVER_HOSTS: RwLock<Vec<String>> = RwLock::new(Vec::new());
@@ -47,7 +48,7 @@ pub fn set_server_hosts<S: AsRef<str>>(hosts: &[S]) {
         .iter()
         .map(|h| h.as_ref().trim().to_ascii_lowercase())
         .filter(|h| {
-            h.ends_with(SERVER_HOST_SUFFIX)
+            (h.ends_with(SERVER_HOST_SUFFIX) || crate::instance::active().is_some())
                 && h.len() <= 100
                 && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
                 && !h.contains("..")
@@ -74,7 +75,17 @@ fn cache_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    crate::config::Config::data_dir().ok().map(|d| d.join("hosts.json"))
+    let key = crate::instance::active_key();
+    let name = if key.is_empty() { "hosts.json".to_owned() } else { format!("hosts-{key}.json") };
+    crate::config::Config::data_dir().ok().map(|d| d.join(name))
+}
+
+/// Learns the hosts a self-hosted instance announced last time (its page address is the one the user chose).
+pub(crate) fn load_cached_hosts() {
+    let Some(text) = cache_file().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+    if let Ok(info) = serde_json::from_str::<HostsInfo>(&text) {
+        set_server_hosts(&info.known);
+    }
 }
 
 /// `https://<host>` when `page` is a TVFS page host the app may use as its API address (a known page host or one the
@@ -102,14 +113,18 @@ pub(crate) fn cached_page_base() -> Option<String> {
 pub async fn refresh(client: &crate::Client) -> crate::Result<bool> {
     let info = client.hosts().await?;
     set_server_hosts(&info.known);
-    let Some(page) = accepted_page(&info.page) else { return Ok(false) };
+    // a self-hosted instance keeps the address the user chose; only its hosts are learned
+    let page = if crate::instance::active().is_some() { None } else { accepted_page(&info.page) };
+    if page.is_none() && crate::instance::active().is_none() {
+        return Ok(false);
+    }
     if let Some(path) = cache_file() {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let _ = std::fs::write(&path, serde_json::to_string(&info).unwrap_or_default());
     }
-    Ok(page.trim_end_matches('/') != crate::base_url().trim_end_matches('/'))
+    Ok(page.is_some_and(|p| p.trim_end_matches('/') != crate::base_url().trim_end_matches('/')))
 }
 
 /// The host of the build-time base address (only differs from the known hosts in test builds).

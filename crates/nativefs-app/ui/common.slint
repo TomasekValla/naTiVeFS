@@ -7,6 +7,15 @@ import "../../../assets/fonts/SpaceGrotesk-Bold.ttf";
 import "../../../assets/fonts/JetBrainsMono-Regular.ttf";
 import "../../../assets/fonts/JetBrainsMono-SemiBold.ttf";
 
+// A TVFS server in the settings list (the original TVFS, or a self-hosted one the user added)
+export struct ServerRow {
+    label: string,
+    url: string,
+    active: bool,
+    logged: bool,
+    original: bool,
+}
+
 export struct RecentItem {
     id: string,
     name: string,

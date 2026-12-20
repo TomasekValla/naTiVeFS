@@ -58,7 +58,12 @@ fn test_file() -> Option<PathBuf> {
     let cfg = PathBuf::from(std::env::var_os("NATIVEFS_CONFIG")?);
     // a relative value must not drop the token into the current directory (often a git checkout)
     let cfg = std::path::absolute(&cfg).unwrap_or(cfg);
-    Some(cfg.parent().map(PathBuf::from).unwrap_or_default().join("session.json"))
+    Some(cfg.parent().map(PathBuf::from).unwrap_or_default().join(file_name(&crate::instance::active_key())))
+}
+
+/// `session.json` for the original TVFS, `session-<instance>.json` for a self-hosted one.
+fn file_name(key: &str) -> String {
+    if key.is_empty() { "session.json".to_owned() } else { format!("session-{key}.json") }
 }
 
 /// The private session file: the test file in test mode, else `session.json` next to `config.toml`.
@@ -66,7 +71,28 @@ pub fn file_path() -> Result<PathBuf> {
     if let Some(p) = test_file() {
         return Ok(p);
     }
-    Ok(Config::data_dir()?.join("session.json"))
+    Ok(Config::data_dir()?.join(file_name(&crate::instance::active_key())))
+}
+
+/// True when a login for the instance `url` ("" = the original TVFS) is saved, in the file or the credential store.
+pub fn has_login(url: &str) -> bool {
+    let key = crate::instance::key(url);
+    let in_file = test_file()
+        .map(|p| p.with_file_name(file_name(&key)))
+        .or_else(|| Config::data_dir().ok().map(|d| d.join(file_name(&key))))
+        .is_some_and(|p| read_file(&p).is_some());
+    in_file || (mode() != Mode::FileOnly && os_store::get_for(&key).ok().flatten().is_some())
+}
+
+/// Removes the saved login of another instance (when the user forgets it).
+pub fn clear_for(url: &str) {
+    let key = crate::instance::key(url);
+    if let Ok(d) = Config::data_dir() {
+        let _ = std::fs::remove_file(d.join(file_name(&key)));
+    }
+    if mode() != Mode::FileOnly {
+        let _ = os_store::delete_for(&key);
+    }
 }
 
 /// Write the token file readable by the owner only where the OS has such a mode (Unix: 0600). On Windows the
@@ -103,10 +129,15 @@ mod os_store {
     use keyring::Entry;
 
     const SERVICE: &str = "naTiVeFS";
-    const ACCOUNT: &str = "session";
+
+    /// `session` for the original TVFS (as before), `session@<instance>` for a self-hosted one
+    fn entry_for(key: &str) -> Result<Entry> {
+        let account = if key.is_empty() { "session".to_owned() } else { format!("session@{key}") };
+        Entry::new(SERVICE, &account).map_err(|e| Error::Keyring(e.to_string()))
+    }
 
     fn entry() -> Result<Entry> {
-        Entry::new(SERVICE, ACCOUNT).map_err(|e| Error::Keyring(e.to_string()))
+        entry_for(&crate::instance::active_key())
     }
 
     pub fn set(json: &str) -> Result<()> {
@@ -114,7 +145,22 @@ mod os_store {
     }
 
     pub fn get() -> Result<Option<String>> {
-        match entry()?.get_password() {
+        get_from(entry()?)
+    }
+
+    pub fn get_for(key: &str) -> Result<Option<String>> {
+        get_from(entry_for(key)?)
+    }
+
+    pub fn delete_for(key: &str) -> Result<()> {
+        match entry_for(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(Error::Keyring(e.to_string())),
+        }
+    }
+
+    fn get_from(e: Entry) -> Result<Option<String>> {
+        match e.get_password() {
             Ok(json) => Ok(Some(json)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(Error::Keyring(e.to_string())),
@@ -142,7 +188,13 @@ mod os_store {
     pub fn get() -> Result<Option<String>> {
         Ok(None)
     }
+    pub fn get_for(_key: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     pub fn delete() -> Result<()> {
+        Ok(())
+    }
+    pub fn delete_for(_key: &str) -> Result<()> {
         Ok(())
     }
 }

@@ -10,6 +10,7 @@ mod common;
 mod confirm;
 mod download;
 mod expiry;
+mod instances;
 mod links;
 mod settings;
 #[cfg(feature = "tui")]
@@ -18,8 +19,14 @@ mod tui;
 use args::Command;
 
 fn main() {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let code = match args::parse(argv.clone()) {
+    let mut argv: Vec<String> = std::env::args().skip(1).collect();
+    // `--instance <server>`: another TVFS server for this run only (before anything talks to a server)
+    let chosen = args::take_instance(&mut argv).and_then(|q| match q {
+        Some(q) => instances::use_for_this_run(&q),
+        None => Ok(()),
+    });
+    let parsed = chosen.and_then(|()| args::parse(argv.clone()));
+    let code = match parsed {
         Ok(Command::Help) => {
             print!("{}", args::HELP);
             0
@@ -32,7 +39,8 @@ fn main() {
             print!("{}", tvfs_core::ai_help::AI_AGENT_HELP);
             0
         }
-        Ok(Command::Login { user, password_stdin }) => account::login(user, password_stdin),
+        Ok(Command::Login { user, password_stdin, instance }) => account::login(user, password_stdin, instance),
+        Ok(Command::Instance(c)) => instances::run(c),
         Ok(Command::Logout) => account::logout(),
         Ok(Command::Status { json }) => account::status(json),
         Ok(Command::Agent(a)) => agent::run(a),

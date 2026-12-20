@@ -31,12 +31,11 @@ struct Saved {
 
 pub async fn run(a: &AgentArgs, link: &str) -> i32 {
     let Some(url) = TrustedUrl::link(link) else {
-        return fail(
-            a.json,
-            EXIT_USAGE,
-            "not_tvfs_link",
-            "This is not a TVFS link (https on tvfs.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz, old links on files.tomasekvalla.cz too). Only TVFS links can be downloaded.",
-        );
+        let msg = match tvfs_core::instance::active() {
+            Some(server) => format!("This is not a TVFS link (links on the server in use, {server}, or https on tvfs.tomasekvalla.cz). Only TVFS links can be downloaded."),
+            None => "This is not a TVFS link (https on tvfs.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz, old links on files.tomasekvalla.cz too). Only TVFS links can be downloaded.".to_owned(),
+        };
+        return fail(a.json, EXIT_USAGE, "not_tvfs_link", &msg);
     };
     // a public link works without a login; a Users Only share needs it
     let (client, logged_in) = match client_with_saved_session() {

@@ -12,13 +12,63 @@ pub enum Command {
     /// One-shot mode for AI agents.
     Agent(AgentArgs),
     /// Log in without the full-screen interface (servers, SSH); the password is read without echo, or from stdin.
-    Login { user: Option<String>, password_stdin: bool },
+    Login { user: Option<String>, password_stdin: bool, instance: Option<String> },
     Logout,
+    /// The TVFS servers: list, switch, add, forget.
+    Instance(InstanceCmd),
     /// Who is logged in and where the login is stored.
     Status { json: bool },
     Help,
     AiHelp,
     Version,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum InstanceCmd {
+    List { json: bool },
+    Use(String),
+    Add(String),
+    Remove(String),
+}
+
+/// Takes the global `--instance <server>` (this run only) out of the arguments. `login` and `instance` read their own.
+pub fn take_instance(argv: &mut Vec<String>) -> Result<Option<String>, String> {
+    if argv.first().is_some_and(|a| a == "login" || a == "instance") {
+        return Ok(None);
+    }
+    let end = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
+    let mut found = None;
+    let mut i = 0;
+    while i < end.min(argv.len()) {
+        if argv[i] == "--instance" {
+            let v = argv.get(i + 1).filter(|v| !is_flag(v)).cloned().ok_or("--instance needs a server address or name")?;
+            once(&mut found, "--instance", v)?;
+            argv.drain(i..i + 2);
+            continue;
+        }
+        if let Some(v) = argv[i].strip_prefix("--instance=") {
+            let v = v.to_owned();
+            once(&mut found, "--instance", v)?;
+            argv.remove(i);
+            continue;
+        }
+        i += 1;
+    }
+    Ok(found)
+}
+
+fn parse_instance(argv: &[String]) -> Result<Command, String> {
+    let rest: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+    Ok(Command::Instance(match rest.as_slice() {
+        [] => InstanceCmd::List { json: false },
+        ["list"] | ["ls"] => InstanceCmd::List { json: false },
+        ["--json"] | ["list", "--json"] => InstanceCmd::List { json: true },
+        ["use", s] | ["switch", s] => InstanceCmd::Use((*s).to_owned()),
+        ["add", s] => InstanceCmd::Add((*s).to_owned()),
+        ["remove", s] | ["rm", s] | ["forget", s] => InstanceCmd::Remove((*s).to_owned()),
+        ["--help"] | ["-h"] => return Ok(Command::Help),
+        _ => return Err("usage: naTiVeFS-cli instance [list [--json] | use <server> | add <address> | remove <server>]".into()),
+    }))
 }
 
 /// Short commands for the agent mode: `up` = `--direct-no-cli-ui --choose-file-directly`, `rm <id>` =
@@ -37,7 +87,7 @@ fn expand_short(argv: Vec<String>) -> Vec<String> {
 
 fn parse_account(argv: &[String]) -> Result<Command, String> {
     let (cmd, rest) = (argv[0].as_str(), &argv[1..]);
-    let mut user = None;
+    let (mut user, mut instance) = (None, None);
     let (mut password_stdin, mut json) = (false, false);
     let mut i = 0;
     while i < rest.len() {
@@ -49,6 +99,12 @@ fn parse_account(argv: &[String]) -> Result<Command, String> {
             }
             a if cmd == "login" && a.starts_with("--user=") => user = Some(a[7..].trim().to_owned()),
             "--password-stdin" if cmd == "login" => password_stdin = true,
+            "--instance" if cmd == "login" => {
+                i += 1;
+                let v = rest.get(i).filter(|v| !is_flag(v)).ok_or("--instance needs a server address")?;
+                instance = Some(v.trim().to_owned());
+            }
+            a if cmd == "login" && a.starts_with("--instance=") => instance = Some(a[11..].trim().to_owned()),
             "--json" if cmd == "status" => json = true,
             "--help" | "-h" => return Ok(Command::Help),
             a => return Err(format!("unknown argument \"{a}\" for {cmd} (try --help)")),
@@ -59,7 +115,7 @@ fn parse_account(argv: &[String]) -> Result<Command, String> {
         return Err("--user needs a username".into());
     }
     Ok(match cmd {
-        "login" => Command::Login { user, password_stdin },
+        "login" => Command::Login { user, password_stdin, instance },
         "logout" => Command::Logout,
         _ => Command::Status { json },
     })
@@ -123,6 +179,13 @@ Login without the interface (servers, SSH; for people, never for AI agents):
   naTiVeFS-cli login [--user <name>] [--password-stdin]   asks for the password without showing it, or reads it from stdin
   naTiVeFS-cli logout                       removes the saved login (it is shared with the naTiVeFS app)
   naTiVeFS-cli status [--json]              who is logged in and where the login is stored
+
+TVFS servers (the original TVFS is the default; a self-hosted TVFS is added by its address):
+  naTiVeFS-cli login --instance <address>   log in to another TVFS server and use it from now on
+  naTiVeFS-cli instance [list] [--json]     the saved servers, which one is used and where you are logged in
+  naTiVeFS-cli instance use <server>        switch (address, host or name; `default` = the original TVFS); logins stay saved
+  naTiVeFS-cli instance add <address>       save a server without switching;  instance remove <server>  forget it and its login
+  --instance <server>                       any other command: use this server for this run only
 The login is kept in the system credential store; where there is none (servers without a desktop) it goes to
 session.json next to the config, readable by its owner only. NATIVEFS_LOGIN_STORE=file|keyring picks one.
 
@@ -184,6 +247,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     }
     if matches!(argv[0].as_str(), "login" | "logout" | "status" | "whoami") {
         return parse_account(&argv);
+    }
+    if argv[0] == "instance" || argv[0] == "instances" {
+        return parse_instance(&argv);
     }
     let argv = expand_short(argv);
     let mut direct = false;
@@ -362,6 +428,23 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
 mod tests {
     use super::*;
 
+    #[test]
+    fn global_instance_option() {
+        let v = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut a = v("up a.txt --instance pepa --json");
+        assert_eq!(take_instance(&mut a).unwrap().as_deref(), Some("pepa"));
+        assert_eq!(a, v("up a.txt --json"));
+        let mut a = v("status --instance=x.example");
+        assert_eq!(take_instance(&mut a).unwrap().as_deref(), Some("x.example"));
+        assert_eq!(a, v("status"));
+        let mut a = v("up -- --instance");
+        assert_eq!(take_instance(&mut a).unwrap(), None, "after -- it is a file name");
+        let mut a = v("login --instance x.example");
+        assert_eq!(take_instance(&mut a).unwrap(), None, "login reads its own");
+        assert!(take_instance(&mut v("up a --instance")).is_err());
+        assert!(take_instance(&mut v("up a --instance x --instance y")).is_err());
+    }
+
     fn p(s: &str) -> Result<Command, String> {
         parse(s.split_whitespace().map(str::to_owned))
     }
@@ -519,9 +602,19 @@ mod tests {
 
     #[test]
     fn account_commands() {
-        assert_eq!(p("login").unwrap(), Command::Login { user: None, password_stdin: false });
-        assert_eq!(p("login --user bob --password-stdin").unwrap(), Command::Login { user: Some("bob".into()), password_stdin: true });
-        assert_eq!(p("login --user=bob").unwrap(), Command::Login { user: Some("bob".into()), password_stdin: false });
+        assert_eq!(p("login").unwrap(), Command::Login { user: None, password_stdin: false, instance: None });
+        assert_eq!(p("login --user bob --password-stdin").unwrap(), Command::Login { user: Some("bob".into()), password_stdin: true, instance: None });
+        assert_eq!(p("login --user=bob").unwrap(), Command::Login { user: Some("bob".into()), password_stdin: false, instance: None });
+        assert_eq!(
+            p("login --instance files.example.com --user bob").unwrap(),
+            Command::Login { user: Some("bob".into()), password_stdin: false, instance: Some("files.example.com".into()) }
+        );
+        assert_eq!(p("instance").unwrap(), Command::Instance(InstanceCmd::List { json: false }));
+        assert_eq!(p("instance list --json").unwrap(), Command::Instance(InstanceCmd::List { json: true }));
+        assert_eq!(p("instance use default").unwrap(), Command::Instance(InstanceCmd::Use("default".into())));
+        assert_eq!(p("instance add https://x.example").unwrap(), Command::Instance(InstanceCmd::Add("https://x.example".into())));
+        assert_eq!(p("instance remove x.example").unwrap(), Command::Instance(InstanceCmd::Remove("x.example".into())));
+        assert!(p("instance use").is_err());
         assert!(p("login --user").is_err());
         assert!(p("login --json").is_err());
         assert_eq!(p("logout").unwrap(), Command::Logout);

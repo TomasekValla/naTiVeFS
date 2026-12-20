@@ -9,6 +9,8 @@ TVFS is a file hosting service. `naTiVeFS-cli` (Linux/macOS package name: `nativ
 `nativefscli` and `nativecli`) uploads local files to it and prints shareable links, and downloads TVFS links
 with the user's login (see "Downloading"). The user logs in once themselves (`naTiVeFS-cli login` in a terminal,
 or the naTiVeFS app); you never get credentials and never run `login`.
+The user may also run their own (self-hosted) TVFS: the CLI then uploads there. Which server is used is the user's
+choice (`naTiVeFS-cli instance`); never switch it yourself. `naTiVeFS-cli status` shows the server and the login.
 
 Not installed yet? With the user's approval, one command installs only the CLI (no root or administrator rights,
 the signature is checked; Linux/macOS: ~/.local/bin, or /usr/local/bin as root; Windows: added to the user PATH):
@@ -117,8 +119,8 @@ confirmed the id. `rm` takes no files and none of the upload options.
 
 Saves the file(s) behind a TVFS link with the saved login: a direct file link, a reader or player page (the file
 it shows), a batch page (every file) or a TVFS Users Only share page (every file, in its folders). Only TVFS links
-work (https on tvfs.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz, old links on files.tomasekvalla.cz too; anything else is
-refused with exit 2, `not_tvfs_link`). `--out` is the folder (created if missing; default: the current folder). It
+work (https on tvfs.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz, old links on files.tomasekvalla.cz too, and the
+links of a self-hosted TVFS when the user chose one; anything else is refused with exit 2, `not_tvfs_link`). `--out` is the folder (created if missing; default: the current folder). It
 uploads and changes nothing on TVFS and never overwrites a local file: a taken name gets ` (1)`, ` (2)`, ...
 before the extension. Text output lists every saved path; JSON has `status` (`downloaded`, `partial`, `failed`),
 `folder` and `files` (each with `path` and `size`, or `error`). A Users Only share without a login, or with an

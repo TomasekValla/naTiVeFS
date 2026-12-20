@@ -8,6 +8,7 @@ pub mod content;
 pub mod error;
 pub mod fmt;
 pub mod hosts;
+pub mod instance;
 pub mod limits;
 pub mod link;
 pub mod markdown;
@@ -27,13 +28,20 @@ pub const DEFAULT_BASE_URL: &str = "https://tvfs.tomasekvalla.cz";
 
 static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// The TVFS page/API address: a build-time override (local testing), else the address the server announced last
-/// time (`hosts.json`, see [`hosts::refresh`]), else [`DEFAULT_BASE_URL`]. Fixed for the life of the process.
+/// The TVFS page/API address: a build-time override (local testing), else the self-hosted instance the user chose
+/// ([`instance::active`]), else the address the original TVFS announced last time (`hosts.json`, see
+/// [`hosts::refresh`]), else [`DEFAULT_BASE_URL`]. Fixed for the life of the process.
 pub fn base_url() -> &'static str {
     if let Some(b) = option_env!("NATIVEFS_BASE_URL") {
         return b;
     }
-    BASE_URL.get_or_init(|| hosts::cached_page_base().unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()))
+    BASE_URL.get_or_init(|| match instance::active() {
+        Some(url) => {
+            hosts::load_cached_hosts();
+            url.to_owned()
+        }
+        None => hosts::cached_page_base().unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
+    })
 }
 
 pub const APP_NAME: &str = "naTiVeFS";

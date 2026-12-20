@@ -88,3 +88,15 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
 - Headless release builds: static musl binaries of the CLI only (one file per architecture runs on every distribution,
   so no per-distribution packages), with and without the terminal interface, without the credential store, file dialog
   and clipboard (cargo features `tui`, `desktop`, `keyring`), built with a size-optimized profile.
+
+## Self-hosted TVFS servers (1.4)
+- The app and the CLI work with any TVFS, not only the original: the owner wants TVFS to be usable for self-hosting.
+  One server is used at a time (`instances.json` next to the config, shared by the app and the CLI); the original
+  TVFS is the default. A switch restarts the app, because the server address stays fixed for the life of a process,
+  so a session is never split between two servers.
+- Logins are kept per server (`session-<host>.json` / credential entry `session@<host>`); the original keeps its old
+  names, so existing logins survive. Switching back needs no new login.
+- A self-hosted server is trusted with its own address (scheme and port exactly as given) and the hosts it announces
+  in `GET /api/hosts`; the original's hosts stay trusted for public links. Plain http is accepted only for addresses on
+  the local network (tests at home); anything on the internet needs https. A server is saved only after it answers
+  like TVFS (`/api/hosts`) or after a successful login.
