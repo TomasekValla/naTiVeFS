@@ -206,6 +206,10 @@ impl Respond for Fake {
                 s.small.lock().unwrap().push(parts);
                 ok(json!({"link": format!("https://x/files/download/{name}"), "type": "file", "filename": name, "size": size, "fileId": "f_small"}))
             }
+            ("DELETE", p) if p.starts_with("/api/file/") => {
+                s.deleted.lock().unwrap().push(format!("file:{}", p.trim_start_matches("/api/file/")));
+                ok(json!({"deleted": true}))
+            }
             ("DELETE", p) if p.starts_with("/api/upload/chunks/") => {
                 s.deleted.lock().unwrap().push(p.trim_start_matches("/api/upload/chunks/").to_owned());
                 ok(json!({"deleted": true}))
@@ -785,4 +789,34 @@ async fn without_a_prompt_a_batch_with_a_failed_file_closes_at_once() {
     let Outcome::Batch { files, .. } = report.outcome else { panic!("batch expected") };
     assert!(files[0].result.is_err() && files[1].result.is_ok(), "{files:?}");
     assert_eq!(state.batch_completed.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_all_or_nothing_batch_deletes_what_it_uploaded() {
+    let (server, state) = fake_server().await;
+    state.chunk_delay_ms.store(200, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let (pa, _) = data_file(dir.path(), "small.txt", 1000, 41);
+    let (pb, _) = data_file(dir.path(), "big.bin", 30 * MIB, 42);
+    let files = vec![inspect(&pa, None).unwrap(), inspect(&pb, None).unwrap()];
+    let up = uploader(&server.uri(), Arc::new(ResumeStore::in_memory()));
+    let control = Control::default();
+    let run = Run::new(files.iter().map(|f| (f.upload_name(), f.size)), control.clone());
+    run.enable_all_or_nothing();
+    let killer = {
+        let (control, run) = (control.clone(), run.clone());
+        tokio::spawn(async move {
+            // wait until the small file is done, then cancel while the big one is still sending
+            while !matches!(run.snapshot().files[0].0, Phase::Done) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            control.cancel();
+        })
+    };
+    let report = up.run(request(files, ChunkMode::Fixed { count: 2, size_mb: 1 }), run.clone(), no_events()).await;
+    killer.await.unwrap();
+    let Outcome::Cancelled { deleted } = report.outcome else { panic!("cancelled expected, got {:?}", report.outcome) };
+    assert_eq!(deleted, 1);
+    assert!(state.deleted.lock().unwrap().iter().any(|d| d == "file:f_small"), "{:?}", state.deleted.lock().unwrap());
+    assert_eq!(state.batch_completed.load(Ordering::SeqCst), 0, "no batch link");
 }

@@ -80,6 +80,8 @@ pub enum Outcome {
     Protected(Result<ProtectedShareResponse, String>),
     /// The run could not start (e.g. batch init refused).
     Failed(String),
+    /// A batch was cancelled and the files it had already uploaded were deleted (`Run::enable_all_or_nothing`).
+    Cancelled { deleted: usize },
 }
 
 #[derive(Debug, Clone)]
@@ -1131,7 +1133,7 @@ impl Uploader {
             Outcome::Single(f) => f.result.is_ok(),
             Outcome::Batch { files, .. } => files.iter().any(|f| f.result.is_ok()),
             Outcome::Protected(r) => r.is_ok(),
-            Outcome::Failed(_) => false,
+            Outcome::Failed(_) | Outcome::Cancelled { .. } => false,
         };
         let stats = any_ok.then(|| {
             let last_ping = run.last_ping();
@@ -1261,6 +1263,17 @@ impl Uploader {
             .collect();
         match batch_id {
             None => Outcome::Single(files.into_iter().next().expect("one file")),
+            Some(_) if run.control.is_cancelled() && run.all_or_nothing() => {
+                let mut deleted = 0;
+                for f in &files {
+                    if let Ok(r) = &f.result {
+                        if !r.file_id.is_empty() && self.client.delete_file(&r.file_id).await.is_ok() {
+                            deleted += 1;
+                        }
+                    }
+                }
+                Outcome::Cancelled { deleted }
+            }
             Some(id) => {
                 let batch = self
                     .client

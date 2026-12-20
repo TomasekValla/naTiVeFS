@@ -127,7 +127,7 @@ fn notify_if_away(ui: &MainWindow, shared: &Arc<Shared>, report: &RunReport) {
             (ok, files.len().saturating_sub(ok).max(usize::from(ok == 0)), files.first().map(|f| f.name.clone()))
         }
         Outcome::Protected(r) => (usize::from(r.is_ok()), usize::from(r.is_err()), None),
-        Outcome::Failed(_) => (0, 1, None),
+        Outcome::Failed(_) | Outcome::Cancelled { .. } => (0, 1, None),
     };
     crate::notify::uploads_done(ok, failed, name.as_deref());
 }
@@ -530,6 +530,8 @@ pub fn start_upload(ui: &MainWindow, shared: &Arc<Shared>) {
     if multi {
         // failed files can be sent again before the batch is closed (Retry failed / Finish without them)
         run.enable_retry_prompt();
+        // cancelling the batch deletes what it already uploaded, no batch link
+        run.enable_all_or_nothing();
     }
     ui.set_batch_mode(multi);
     ui.set_ask_retry(0);
@@ -960,6 +962,8 @@ fn finish(ui: &MainWindow, shared: &Arc<Shared>, report: RunReport) {
             Err(e) => ui.set_upload_error(e.into()),
         },
         Outcome::Failed(e) => ui.set_upload_error(e.into()),
+        // a cancelled batch: its uploaded files were deleted, nothing to show (the web resets the same way)
+        Outcome::Cancelled { .. } => {}
     }
     if let Some(stats) = report.stats {
         show_stats(ui, &stats);
@@ -997,7 +1001,26 @@ pub fn cancel_clicked(ui: &MainWindow, shift: bool) {
     with_state(|s| s.paused_before_cancel = was);
     run.control.set_paused(true);
     ui.set_confirm_title("Cancel upload?".into());
-    ui.set_confirm_text("This will stop the upload. Chunks already sent will be automatically deleted from the server shortly.".into());
+    // a batch is all or nothing: cancelling it also deletes the files already uploaded (the web says the same)
+    let uploaded = with_state(|s| s.batch.is_some()).then(|| {
+        let snap = run.snapshot();
+        let done: Vec<u64> = snap
+            .files
+            .iter()
+            .filter(|(phase, bytes, size)| matches!(phase, Phase::Done) || (matches!(phase, Phase::Active) && *size > 0 && bytes >= size))
+            .map(|f| f.2)
+            .collect();
+        (done.len(), done.iter().sum::<u64>())
+    });
+    let text = match uploaded {
+        Some((n, bytes)) if n > 0 => format!(
+            "This will stop the upload and delete the {} already uploaded ({}). No batch link will be made.",
+            if n == 1 { "file".to_string() } else { format!("{n} files") },
+            short_size(bytes)
+        ),
+        _ => "This will stop the upload. Chunks already sent will be automatically deleted from the server shortly.".to_string(),
+    };
+    ui.set_confirm_text(text.into());
     ui.set_confirm_note("Tip: hold Shift next time to cancel immediately, no prompt.".into());
     ui.set_confirm_id("".into());
     ui.set_confirm_kind(3);

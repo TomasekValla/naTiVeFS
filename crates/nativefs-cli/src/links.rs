@@ -149,6 +149,7 @@ impl Finished {
                 Err(e) => out.failed = Some(e),
             },
             Outcome::Failed(e) => out.failed = Some(e),
+            Outcome::Cancelled { .. } => out.failed = Some("Upload killed".into()),
         }
         out
     }

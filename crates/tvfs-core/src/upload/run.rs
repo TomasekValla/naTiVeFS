@@ -184,6 +184,8 @@ pub struct Run {
     /// Before a batch with failed files is closed, ask whether to send them again (only callers that answer).
     retry_prompt: AtomicBool,
     retry_wait: Mutex<Option<(u32, tokio::sync::oneshot::Sender<bool>)>>,
+    /// A cancelled batch deletes the files it already uploaded (see `enable_all_or_nothing`).
+    all_or_nothing: AtomicBool,
     /// Why each failed file failed (by file index), for the UI's file list.
     failures: Mutex<std::collections::HashMap<usize, String>>,
 }
@@ -229,6 +231,7 @@ impl Run {
             upload_ids: Mutex::new(HashSet::new()),
             active_keys: Mutex::new(HashSet::new()),
             retry_prompt: AtomicBool::new(false),
+            all_or_nothing: AtomicBool::new(false),
             retry_wait: Mutex::new(None),
             failures: Mutex::new(std::collections::HashMap::new()),
         })
@@ -284,6 +287,16 @@ impl Run {
 
     /// The caller shows a "Retry failed / Finish without them" choice and calls `answer_retry`. Without this a
     /// batch with failed files is closed at once (the CLI and the TUI never wait for an answer).
+    /// A batch is all or nothing: when it is cancelled, the files it already uploaded are deleted from the server
+    /// and no batch link is made (`Outcome::Cancelled`). Without this a cancelled batch keeps its finished files.
+    pub fn enable_all_or_nothing(&self) {
+        self.all_or_nothing.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn all_or_nothing(&self) -> bool {
+        self.all_or_nothing.load(Ordering::Relaxed)
+    }
+
     pub fn enable_retry_prompt(&self) {
         self.retry_prompt.store(true, Ordering::Relaxed);
     }

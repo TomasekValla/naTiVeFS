@@ -117,6 +117,7 @@ async fn main() {
         }
         Outcome::Protected(r) => println!("protected: {:?}", r.as_ref().map(|s| &s.link)),
         Outcome::Failed(e) => println!("failed: {e}"),
+        Outcome::Cancelled { deleted } => println!("cancelled, {deleted} uploaded files deleted"),
     }
     if let Some(st) = report.stats {
         println!("stats: {} at {} ({}), 1 GB in {}", st.elapsed, st.speed_mbs, st.speed_mbps, st.fun.1);
