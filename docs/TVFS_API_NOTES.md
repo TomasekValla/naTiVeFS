@@ -6,7 +6,7 @@ Everything below was read from that code; items marked **(unverified)** were onl
 
 ## Topology
 - nginx (`files_web/conf.d/default.conf`) serves static files and proxies `/api/...` to the Express backend.
-- Uploaded files are served statically at `https://files.tomasekvalla.cz/files/<dir>/<name>` with
+- Uploaded files are served statically at `https://tvfs.tomasekvalla.cz/files/<dir>/<name>` with
   `<dir>` in `pictures, videos, audio, download, batch, text, players`.
   `players/` holds generated HTML pages (audio player, text/Markdown readers).
 - TVFS has **no file-listing endpoint**. The only per-user list is "recently uploaded" (`/api/user/sync`).
@@ -49,8 +49,8 @@ Everything below was read from that code; items marked **(unverified)** were onl
   `/api/protected/upload/{init,chunk,complete}` -> `{shareId, link, expiresAt?, files:[{index, relativePath, size, category?, toolLink?}]}`.
   The server does not list these in `/api/user/sync`; the web and the app keep them locally.
 - `POST /api/probe` `{url}` (no login needed) -> `{streams:[...], format:{filename, format_name, format_long_name, duration, size,
-  bit_rate, nb_streams}|null, raw:<full ffprobe JSON>}`; only `https://files.tomasekvalla.cz/...` URLs
-  (`400 {error:"Only files.tomasekvalla.cz URLs are allowed."}`), `500 {error:"ffprobe failed"}` for missing/expired files.
+  bit_rate, nb_streams}|null, raw:<full ffprobe JSON>}`; only `https://tvfs.tomasekvalla.cz/...` URLs
+  (`400 {error:"Only tvfs.tomasekvalla.cz URLs are allowed."}`), `500 {error:"ffprobe failed"}` for missing/expired files.
   Used by the File Check page (`check.html`, native page 2).
 - `/api/verify-password` exists but is not used. `/api/encrypted/*` is **legacy/archived: do not implement**.
 - All upload constants (chunk sizes, connections, retries, weak/safe mode, back-pressure) are implemented 1:1 in

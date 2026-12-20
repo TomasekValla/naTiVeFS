@@ -169,10 +169,13 @@ jobs:
           name: naTiVeFS-${{ matrix.name }}
           path: out/*
 
-  # CLI for Linux servers without a desktop: static musl binaries (run on every distribution, no system libraries,
-  # no credential store: the login goes to a private file). Two sizes:
+  # CLI only, for machines without a desktop (servers, containers, AI agents). Two sizes per platform:
   #   headless-no-app                 CLI + full-screen terminal interface
   #   headless-mini-no-tui-no-app     CLI only (login, up / rm / get, agent mode)
+  # Linux: static musl binaries (one file runs on every distribution, no system libraries) without the credential
+  # store (no Secret Service there; the login goes to a private file). Windows: the C runtime linked in, so a server
+  # without the Visual C++ redistributable runs it. Windows and macOS keep the credential store (with the same file
+  # fallback when it does not work, e.g. a locked keychain over SSH).
   headless:
     name: headless ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -180,12 +183,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x64,   os: ubuntu-24.04,     target: x86_64-unknown-linux-musl }
-          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: linux-x64,           os: ubuntu-24.04,     target: x86_64-unknown-linux-musl,  ext: tar.gz, store: "" }
+          - { name: linux-arm64,         os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, ext: tar.gz, store: "" }
+          - { name: windows-x64,         os: windows-latest,   target: x86_64-pc-windows-msvc,     ext: zip,    store: keyring }
+          - { name: windows-arm64,       os: windows-11-arm,   target: aarch64-pc-windows-msvc,    ext: zip,    store: keyring }
+          - { name: macos-apple-silicon, os: macos-latest,     target: aarch64-apple-darwin,       ext: tar.gz, store: keyring }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: musl tools
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
@@ -197,30 +204,43 @@ jobs:
           key: headless-${{ matrix.target }}
 
       - name: Build and package
+        shell: bash
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
           mkdir -p out
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           build() { # <features> <asset suffix>
-            cargo build --profile headless --locked --target ${{ matrix.target }} -p nativefs-cli --no-default-features $1
-            bin=target/${{ matrix.target }}/headless/naTiVeFS-cli
-            # must be static: a dynamic loader would tie it to one libc again
-            file "$bin" | grep -q "static" || { file "$bin"; echo "not a static binary"; exit 1; }
+            cargo build --profile headless --locked --target ${{ matrix.target }} -p nativefs-cli --no-default-features --features "$1"
+            bin=target/${{ matrix.target }}/headless/naTiVeFS-cli$exe
+            if [ "$RUNNER_OS" = Linux ]; then
+              # must be static: a dynamic loader would tie it to one libc again
+              file "$bin" | grep -q "static" || { file "$bin"; echo "not a static binary"; exit 1; }
+            fi
             "$bin" --version
             rm -rf pkg && mkdir pkg
-            cp "$bin" pkg/nativefs-cli
-            ln -s nativefs-cli pkg/nativecli
-            ln -s nativefs-cli pkg/nativefscli
             cp LICENSE packaging/THIRD-PARTY.txt pkg/
-            tar -czf "out/naTiVeFS-${{ matrix.name }}-$2.tar.gz" -C pkg .
-            ls -la "$bin" "out/naTiVeFS-${{ matrix.name }}-$2.tar.gz"
+            asset="out/naTiVeFS-${{ matrix.name }}-$2.${{ matrix.ext }}"
+            if [ "$RUNNER_OS" = Windows ]; then
+              cp "$bin" pkg/naTiVeFS-cli.exe
+              for alias in nativefscli nativecli; do printf '@"%%~dp0naTiVeFS-cli.exe" %%*\r\n' > "pkg/$alias.cmd"; done
+              (cd pkg && 7z a -tzip "../$asset" . > /dev/null)
+            else
+              cp "$bin" pkg/nativefs-cli
+              ln -s nativefs-cli pkg/nativecli
+              ln -s nativefs-cli pkg/nativefscli
+              tar -czf "$asset" -C pkg .
+            fi
+            ls -la "$bin" "$asset"
           }
-          build "--features tui" headless-no-app
-          build "" headless-mini-no-tui-no-app
+          store="${{ matrix.store }}"
+          build "tui${store:+,$store}" headless-no-app
+          build "$store" headless-mini-no-tui-no-app
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: naTiVeFS-${{ matrix.name }}-headless
           path: out/*
-
   # Linux packages from the portable archives (no secrets in this job)
   package:
     needs: [build, headless]

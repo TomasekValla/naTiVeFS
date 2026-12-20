@@ -1,7 +1,19 @@
 #!/bin/sh
 # Installs naTiVeFS on a Mac with Apple Silicon into /Applications (a running copy is quit first, the new one started):
 #   curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh
+#   ... | sh -s -- --headless       only the command line client with its full-screen terminal interface (no app):
+#                                   ~/.local/bin, or /usr/local/bin when run as root
+#   ... | sh -s -- --headless-mini  the same without the interface (smallest; AI agents and scripts)
 set -eu
+
+headless=""
+for a in "$@"; do
+    case "$a" in
+        --headless) headless=headless-no-app ;;
+        --headless-mini) headless=headless-mini-no-tui-no-app ;;
+        *) printf 'naTiVeFS: unknown option %s (use --headless or --headless-mini)\n' "$a" >&2; exit 1 ;;
+    esac
+done
 
 REPO=TomasekValla/naTiVeFS
 KEY=RWSQa45JZ1TSMKJ+gVjv+fsOf40z6FcRFMCMz2CplMxl40yszLg0URRu
@@ -84,6 +96,37 @@ tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n '
 
 tmp=$(mktemp -d)
 trap 'hdiutil detach "$tmp/mnt" -quiet 2>/dev/null || true; rm -rf "$tmp"' EXIT
+
+if [ -n "$headless" ]; then
+    file="naTiVeFS-macos-apple-silicon-$headless.tar.gz"
+    url="https://github.com/$REPO/releases/download/$tag/$file"
+    echo "Downloading naTiVeFS $tag ($file)"
+    curl -fsSL -o "$tmp/$file" "$url" || { echo "naTiVeFS: $tag has no $file (the headless builds come with 1.4 and later). Nothing was installed." >&2; exit 1; }
+    curl -fsSL -o "$tmp/$file.minisig" "$url.minisig" \
+        || { echo "naTiVeFS: the signature file could not be downloaded, so this download cannot be trusted. Nothing was installed." >&2; exit 1; }
+    result=$(check_signature "$tmp/$file" "$tmp/$file.minisig" "$file") || result=mismatch
+    case "$result" in
+        verified) echo "Signature verified." ;;
+        mismatch) echo "naTiVeFS: the signature does NOT match: this file is not the published naTiVeFS. Nothing was installed." >&2; exit 1 ;;
+        error) echo "naTiVeFS: the signature could not be checked (no temporary folder could be created). Nothing was installed." >&2; exit 1 ;;
+        *) warn_unverified "$result" "brew install minisign" ;;
+    esac
+    if [ "$(id -u)" = 0 ]; then dest=/usr/local/bin; else dest="$HOME/.local/bin"; fi
+    mkdir -p "$dest" "$tmp/x"
+    tar -xzf "$tmp/$file" -C "$tmp/x"
+    [ -f "$tmp/x/nativefs-cli" ] || { echo "naTiVeFS: $file holds no nativefs-cli. Nothing was installed." >&2; exit 1; }
+    install -m 755 "$tmp/x/nativefs-cli" "$dest/"
+    ln -sf nativefs-cli "$dest/nativefscli"
+    ln -sf nativefs-cli "$dest/nativecli"
+    xattr -d com.apple.quarantine "$dest/nativefs-cli" 2>/dev/null || true
+    echo "naTiVeFS-cli $tag is installed in $dest ($("$dest/nativefs-cli" --version 2>/dev/null || echo "version unknown"))."
+    case ":$PATH:" in
+        *":$dest:"*) ;;
+        *) echo "$dest is not on your PATH: run it as $dest/nativecli, or: export PATH=\"$dest:\$PATH\"" ;;
+    esac
+    echo "Next: a person logs in once with: nativecli login   (AI agents: nativecli --ai-help)"
+    exit 0
+fi
 echo "Downloading naTiVeFS $tag"
 url="https://github.com/$REPO/releases/download/$tag/naTiVeFS-macos-apple-silicon.dmg"
 curl -fL --progress-bar -o "$tmp/naTiVeFS.dmg" "$url"

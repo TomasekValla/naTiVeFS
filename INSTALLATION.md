@@ -14,6 +14,15 @@ Installs for your user, no administrator rights. Prefer a window with choices (j
 
 Windows SmartScreen may warn the first time, because the app has no paid certificate: **More info > Run anyway**.
 
+Only the command line client (servers, AI agents; nothing in the Start menu, into `%LOCALAPPDATA%\Programs\naTiVeFS-cli`, added to your PATH):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -Headless      # with the terminal interface
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -HeadlessMini  # CLI only
+```
+
+Same with the short form: `$env:NATIVEFS_INSTALL = "headless-mini"; irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1 | iex`. Files: `naTiVeFS-windows-<x64|arm64>-headless-no-app.zip` and `...-headless-mini-no-tui-no-app.zip`; the C runtime is built in, so nothing else has to be installed.
+
 ## Linux
 
 One command for Arch and CachyOS, Debian, Ubuntu and Mint, Fedora and RHEL, and openSUSE. It finds your distribution and installs the right package:
@@ -36,16 +45,23 @@ Notes:
 
 ### Servers without a desktop (headless)
 
-Only the command line client, as one static file that runs on any Linux distribution (x64 or arm64) and needs no system libraries. Two sizes in [Releases](https://github.com/TomasekValla/naTiVeFS/releases):
+The same exists for Windows and macOS, see their sections.
 
-- `naTiVeFS-linux-<x64|arm64>-headless-no-app.tar.gz`: `nativefs-cli` with the full-screen terminal interface.
-- `naTiVeFS-linux-<x64|arm64>-headless-mini-no-tui-no-app.tar.gz`: `nativefs-cli` without the interface (smallest).
+Only the command line client, as one static file that runs on any Linux distribution (x64 or arm64) and needs no system libraries, no package manager and no root. The script picks the architecture, checks the signature and installs into `~/.local/bin` (as root: `/usr/local/bin`), with the short names `nativecli` and `nativefscli`:
 
 ```bash
-mkdir -p ~/.local/bin && tar -xzf naTiVeFS-linux-x64-headless-mini-no-tui-no-app.tar.gz -C ~/.local/bin
-nativefs-cli login          # asks for the username and the password (not shown)
-nativefs-cli up report.pdf  # prints what will be uploaded and a code; then the same with --confirm <CODE>
+# with the full-screen terminal interface
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless
+# CLI only, smallest (AI agents, scripts)
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless-mini
 ```
+
+```bash
+nativecli login          # asks for the username and the password (not shown)
+nativecli up report.pdf  # prints what will be uploaded and a code; then the same with --confirm <CODE>
+```
+
+The files themselves are in [Releases](https://github.com/TomasekValla/naTiVeFS/releases): `naTiVeFS-linux-<x64|arm64>-headless-no-app.tar.gz` and `naTiVeFS-linux-<x64|arm64>-headless-mini-no-tui-no-app.tar.gz`. These copies do not update themselves: run the command again for a new version.
 
 Without a desktop there is no system credential store, so the login is saved in `~/.config/nativefs/session.json`, readable by your user only (like `gh` or `ssh` keep theirs). `nativefs-cli status` shows where it is, `nativefs-cli logout` removes it. The normal app and CLI do the same when the credential store does not work; `NATIVEFS_LOGIN_STORE=file` or `=keyring` picks one. For scripts: `printf '%s\n' "$PASSWORD" | nativefs-cli login --user <name> --password-stdin`.
 
@@ -56,6 +72,15 @@ curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/
 ```
 
 Best effort: nobody has run it on a real Mac yet. Audio opens in the browser for now, and video needs `brew install mpv`.
+
+Only the command line client, into `~/.local/bin` (as root: `/usr/local/bin`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless       # with the terminal interface
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless-mini  # CLI only
+```
+
+Files: `naTiVeFS-macos-apple-silicon-headless-no-app.tar.gz` and `...-headless-mini-no-tui-no-app.tar.gz`.
 
 ## Updates
 

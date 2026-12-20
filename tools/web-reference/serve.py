@@ -19,13 +19,13 @@ import urllib.parse
 ROOT = os.environ.get("TVFS_WEB_ROOT", ".")
 NOW = int(time.time() * 1000)
 FILES = [
-    {"id": "1", "name": "sample-video.mkv", "link": "https://files.tomasekvalla.cz/files/videos/sample-video.mkv", "category": "video",
+    {"id": "1", "name": "sample-video.mkv", "link": "https://tvfs.tomasekvalla.cz/files/videos/sample-video.mkv", "category": "video",
      "size": 1503238553, "uploadedAt": NOW - 3600000, "expiresAt": NOW + 6 * 86400000, "thumbnail": None},
-    {"id": "2", "name": "sample-track.flac", "link": "https://files.tomasekvalla.cz/files/audio/sample-track.flac", "category": "audio",
+    {"id": "2", "name": "sample-track.flac", "link": "https://tvfs.tomasekvalla.cz/files/audio/sample-track.flac", "category": "audio",
      "size": 40050000, "uploadedAt": NOW - 7200000, "expiresAt": NOW + 2 * 86400000, "thumbnail": None},
-    {"id": "3", "name": "notes.md", "link": "https://files.tomasekvalla.cz/files/text/notes.md", "category": "file",
+    {"id": "3", "name": "notes.md", "link": "https://tvfs.tomasekvalla.cz/files/text/notes.md", "category": "file",
      "size": 2100, "uploadedAt": NOW - 9000000, "expiresAt": NOW + 86400000, "thumbnail": None},
-    {"id": "4", "name": "wallpaper.png", "link": "https://files.tomasekvalla.cz/files/pictures/wallpaper.png", "category": "image",
+    {"id": "4", "name": "wallpaper.png", "link": "https://tvfs.tomasekvalla.cz/files/pictures/wallpaper.png", "category": "image",
      "size": 900000, "uploadedAt": NOW - 99000000, "expiresAt": NOW - 1000, "thumbnail": None},
 ]
 PENDING = [{"uploadId": "remote_1", "filename": "holiday-4k.mov", "fileSize": 3000000000, "totalChunks": 100, "receivedChunks": 42,
@@ -75,12 +75,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({"success": True})
         if p in ("/api/upload", "/api/upload/complete"):
             time.sleep(1.5)
-            return self._json({"link": "https://files.tomasekvalla.cz/files/download/mock_file.bin", "type": "file", "filename": "mock_file.bin",
+            return self._json({"link": "https://tvfs.tomasekvalla.cz/files/download/mock_file.bin", "type": "file", "filename": "mock_file.bin",
                                "size": 1000, "fileId": "f_mock", "styledLinkPending": True})
         if p == "/api/upload/batch/init":
             return self._json({"batchId": "batch_mock"})
         if p == "/api/upload/batch/complete":
-            return self._json({"batchId": "batch_mock", "link": "https://files.tomasekvalla.cz/files/batch/batch_mock.html",
+            return self._json({"batchId": "batch_mock", "link": "https://tvfs.tomasekvalla.cz/files/batch/batch_mock.html",
                                "styledLink": "[2 Files (2.00 KB) - TomasekValla Filestream System](https://x)", "files": []})
         return self._json({"valid": True, "tier": 2})
 

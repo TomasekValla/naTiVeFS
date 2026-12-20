@@ -408,7 +408,7 @@ impl Client {
         Self::json(self.http.get(url).timeout(Duration::from_secs(30))).await
     }
 
-    /// `POST /api/probe`: ffprobe summary of a `files.tomasekvalla.cz` URL (the web's check page),
+    /// `POST /api/probe`: ffprobe summary of a `tvfs.tomasekvalla.cz` URL (the web's check page),
     /// returned as the raw body (see `probe::parse`). Errors carry the server's `error` text, or an
     /// empty message when the body was not JSON (the page then shows "Error <status>").
     pub async fn probe(&self, url: &str) -> Result<String> {
@@ -454,10 +454,10 @@ mod download_tests {
 
     #[test]
     fn session_cookie_on_both_page_hosts_never_on_user_content() {
-        let client = Client::with_base("https://files.tomasekvalla.cz").unwrap();
+        let client = Client::with_base("https://tvfs.tomasekvalla.cz").unwrap();
         client.restore_session("tok123");
         let has = |u: &str| client.jar.cookies(&Url::parse(u).unwrap()).is_some_and(|h| h.to_str().unwrap().contains("tok123"));
-        assert!(has("https://files.tomasekvalla.cz/api/protected/x/file/0"));
+        assert!(has("https://tvfs.tomasekvalla.cz/api/protected/x/file/0"));
         assert!(has("https://tvfs.tomasekvalla.cz/api/protected/x/file/0"));
         assert!(!has("https://tvfs-usercontent.tomasekvalla.cz/files/audio/a.flac"));
         assert!(!has("https://example.com/"));

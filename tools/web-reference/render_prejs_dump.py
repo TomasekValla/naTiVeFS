@@ -7,8 +7,8 @@ from PyQt5.QtWebEngineWidgets import QWebEngineView
 ROOT = os.environ.get("TVFS_WEB_ROOT", "files_web")
 now = 1760600000000
 FILES = [
- {"id":"1","name":"sample-video.mkv","link":"https://files.tomasekvalla.cz/files/videos/sample-video.mkv","category":"videos","size":1503238553,"uploadedAt":now-3600000,"expiresAt":now+6*86400000,"thumbnail":None},
- {"id":"2","name":"sample-track.flac","link":"https://files.tomasekvalla.cz/files/audio/sample-track.flac","category":"audio","size":40050000,"uploadedAt":now-7200000,"expiresAt":now+2*86400000,"thumbnail":None},
+ {"id":"1","name":"sample-video.mkv","link":"https://tvfs.tomasekvalla.cz/files/videos/sample-video.mkv","category":"videos","size":1503238553,"uploadedAt":now-3600000,"expiresAt":now+6*86400000,"thumbnail":None},
+ {"id":"2","name":"sample-track.flac","link":"https://tvfs.tomasekvalla.cz/files/audio/sample-track.flac","category":"audio","size":40050000,"uploadedAt":now-7200000,"expiresAt":now+2*86400000,"thumbnail":None},
 ]
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(self,*a,**k): super().__init__(*a, directory=ROOT, **k)

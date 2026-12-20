@@ -35,7 +35,7 @@ pub async fn run(a: &AgentArgs, link: &str) -> i32 {
             a.json,
             EXIT_USAGE,
             "not_tvfs_link",
-            "This is not a TVFS link (https on tvfs.tomasekvalla.cz, files.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz). Only TVFS links can be downloaded.",
+            "This is not a TVFS link (https on tvfs.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz, old links on files.tomasekvalla.cz too). Only TVFS links can be downloaded.",
         );
     };
     // a public link works without a login; a Users Only share needs it

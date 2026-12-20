@@ -3,12 +3,25 @@
 # The download is checked against its minisign signature; a mismatch stops, an impossible check warns in red.
 #   curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh
 #   ... | sh -s -- --portable     always the copy in ~/.local/bin (no root, updates itself)
+#   ... | sh -s -- --headless       only the command line client with its full-screen terminal interface, for
+#                                   servers: one static file, no root, no package manager (~/.local/bin, or
+#                                   /usr/local/bin when run as root)
+#   ... | sh -s -- --headless-mini  the same without the interface (smallest; AI agents and scripts)
 set -eu
 
 REPO=TomasekValla/naTiVeFS
 KEY=RWSQa45JZ1TSMKJ+gVjv+fsOf40z6FcRFMCMz2CplMxl40yszLg0URRu
 portable=0
-[ "${1:-}" = "--portable" ] && portable=1
+headless=""
+for a in "$@"; do
+    case "$a" in
+        --portable) portable=1 ;;
+        --headless) headless=headless-no-app ;;
+        --headless-mini) headless=headless-mini-no-tui-no-app ;;
+        *) printf 'naTiVeFS: unknown option %s (use --portable, --headless or --headless-mini)\n' "$a" >&2; exit 1 ;;
+    esac
+done
+[ -n "$headless" ] && portable=1
 
 say() { printf '%s\n' "$*"; }
 die() { say "naTiVeFS: $*" >&2; exit 1; }
@@ -115,11 +128,18 @@ case "$family" in
     *) file="naTiVeFS-linux-$arch-portable.tar.gz" ;;
 esac
 
+[ -n "$headless" ] && file="naTiVeFS-linux-$arch-$headless.tar.gz"
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 say "Downloading naTiVeFS $tag ($file)"
 url="https://github.com/$REPO/releases/download/$tag/$file"
-curl -fL --progress-bar -o "$tmp/$file" "$url"
+if [ -n "$headless" ]; then
+    # quiet for agents and logs; the file is a few MB
+    curl -fsSL -o "$tmp/$file" "$url" || die "$tag has no $file (the headless builds come with 1.4 and later). Nothing was installed."
+else
+    curl -fL --progress-bar -o "$tmp/$file" "$url"
+fi
 # every release is signed: a missing signature is suspicious, not a missing tool, so it stops the install
 curl -fsSL -o "$tmp/$file.minisig" "$url.minisig" \
     || die "the signature file could not be downloaded, so this download cannot be trusted. Nothing was installed."
@@ -130,6 +150,25 @@ case "$result" in
     error) die "the signature could not be checked (no temporary folder could be created). Nothing was installed." ;;
     *) warn_unverified "$result" "e.g. sudo apt install minisign / sudo dnf install minisign / sudo pacman -S minisign" ;;
 esac
+
+if [ -n "$headless" ]; then
+    # root (containers, servers): /usr/local/bin is on PATH everywhere; a user: ~/.local/bin
+    if [ "$(id -u)" = 0 ]; then dest=/usr/local/bin; else dest="$HOME/.local/bin"; fi
+    mkdir -p "$dest" "$tmp/x"
+    tar -xzf "$tmp/$file" -C "$tmp/x"
+    [ -f "$tmp/x/nativefs-cli" ] || die "$file holds no nativefs-cli. Nothing was installed."
+    [ -e "$dest/nativefs" ] && say "Note: the naTiVeFS app is installed in $dest too; its nativefs-cli is replaced by the headless one."
+    install -m 755 "$tmp/x/nativefs-cli" "$dest/"
+    ln -sf nativefs-cli "$dest/nativefscli"
+    ln -sf nativefs-cli "$dest/nativecli"
+    say "naTiVeFS-cli $tag is installed in $dest ($("$dest/nativefs-cli" --version 2>/dev/null || echo "version unknown"))."
+    case ":$PATH:" in
+        *":$dest:"*) ;;
+        *) say "$dest is not on your PATH: run it as $dest/nativecli, or: export PATH=\"$dest:\$PATH\"" ;;
+    esac
+    say "Next: a person logs in once with: nativecli login   (AI agents: nativecli --ai-help)"
+    exit 0
+fi
 
 root=""
 if [ "$(id -u)" != 0 ] && [ "$family" != other ]; then

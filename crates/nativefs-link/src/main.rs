@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn browser_links_are_https_and_marked() {
-        let u = url::Url::parse("http://files.tomasekvalla.cz/files/audio/a.flac").unwrap();
-        assert_eq!(browser_link(u), "https://files.tomasekvalla.cz/files/audio/a.flac?inbrowser=1");
+        let u = url::Url::parse("http://tvfs.tomasekvalla.cz/files/audio/a.flac").unwrap();
+        assert_eq!(browser_link(u), "https://tvfs.tomasekvalla.cz/files/audio/a.flac?inbrowser=1");
     }
 }

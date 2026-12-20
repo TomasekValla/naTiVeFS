@@ -81,6 +81,7 @@ mod tests {
         assert_eq!(r.kind, LinkKind::Audio);
         let r = parse_open_request("https://tvfs.tomasekvalla.cz/files/players/t.html").unwrap();
         assert_eq!(r.kind, LinkKind::Player);
+        // old links on the former address keep working
         let r = parse_open_request("http://files.tomasekvalla.cz/files/videos/a.mp4").unwrap();
         assert_eq!(r.url.as_str(), "https://files.tomasekvalla.cz/files/videos/a.mp4");
         assert!(parse_open_request("http://files.tomasekvalla.cz:81/api/protected/x/file/0").is_none());
@@ -90,14 +91,14 @@ mod tests {
 
     #[test]
     fn https_video() {
-        let r = parse_open_request("https://files.tomasekvalla.cz/files/videos/example%20clip.mp4").unwrap();
+        let r = parse_open_request("https://tvfs.tomasekvalla.cz/files/videos/example%20clip.mp4").unwrap();
         assert_eq!(r.kind, LinkKind::Video);
         assert_eq!(r.file_name.as_deref(), Some("example clip.mp4"));
     }
 
     #[test]
     fn custom_scheme() {
-        let enc = "https%3A%2F%2Ffiles.tomasekvalla.cz%2Ffiles%2Faudio%2Fsong.flac";
+        let enc = "https%3A%2F%2Ftvfs.tomasekvalla.cz%2Ffiles%2Faudio%2Fsong.flac";
         let r = parse_open_request(&format!("tvfs://open?url={enc}")).unwrap();
         assert_eq!(r.kind, LinkKind::Audio);
         assert_eq!(r.url.scheme(), "https");
@@ -107,14 +108,14 @@ mod tests {
     fn other_hosts_are_not_ours() {
         assert!(parse_open_request("https://example.com/files/videos/x.mp4").is_none());
         assert!(parse_open_request("tvfs://open?url=https%3A%2F%2Fexample.com%2Fa").is_none());
-        assert!(parse_open_request("ftp://files.tomasekvalla.cz/x").is_none());
+        assert!(parse_open_request("ftp://tvfs.tomasekvalla.cz/x").is_none());
     }
 
     #[test]
     fn players_and_unknown_paths() {
-        let p = parse_open_request("https://files.tomasekvalla.cz/files/players/track.html").unwrap();
+        let p = parse_open_request("https://tvfs.tomasekvalla.cz/files/players/track.html").unwrap();
         assert_eq!(p.kind, LinkKind::Player);
-        let o = parse_open_request("https://files.tomasekvalla.cz/upload.html").unwrap();
+        let o = parse_open_request("https://tvfs.tomasekvalla.cz/upload.html").unwrap();
         assert_eq!(o.kind, LinkKind::Other);
     }
 }

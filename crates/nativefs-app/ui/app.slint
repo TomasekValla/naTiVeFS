@@ -333,12 +333,12 @@ component LinkCards inherits VerticalLayout {
     if !root.stacked : HorizontalLayout {
         spacing: 10px;
         InfoCard { width: (root.inner-w - 10px) / 2; icon: @image-url("../../../assets/img/github.png"); title: "View source on GitHub"; sub: "Don't trust, verify"; clicked => { root.open-link("https://github.com/TomasekValla/TVFS"); } }
-        InfoCard { width: (root.inner-w - 10px) / 2; icon: @image-url("../../../assets/img/paper.png"); title: "View official whitepaper"; sub: ""; clicked => { root.open-link("https://files.tomasekvalla.cz/whitepaper.pdf"); } }
+        InfoCard { width: (root.inner-w - 10px) / 2; icon: @image-url("../../../assets/img/paper.png"); title: "View official whitepaper"; sub: ""; clicked => { root.open-link("https://tvfs.tomasekvalla.cz/whitepaper.pdf"); } }
     }
     if root.stacked : VerticalLayout {
         spacing: 10px;
         InfoCard { height: Look.compact ? 46px : 54px; icon: @image-url("../../../assets/img/github.png"); title: "View source on GitHub"; sub: "Don't trust, verify"; clicked => { root.open-link("https://github.com/TomasekValla/TVFS"); } }
-        InfoCard { height: Look.compact ? 46px : 54px; icon: @image-url("../../../assets/img/paper.png"); title: "View official whitepaper"; sub: ""; clicked => { root.open-link("https://files.tomasekvalla.cz/whitepaper.pdf"); } }
+        InfoCard { height: Look.compact ? 46px : 54px; icon: @image-url("../../../assets/img/paper.png"); title: "View official whitepaper"; sub: ""; clicked => { root.open-link("https://tvfs.tomasekvalla.cz/whitepaper.pdf"); } }
     }
     if root.show-check : VerticalLayout {
         InfoCard { height: Look.compact ? 46px : 54px; icon: @image-url("../../../assets/img/tvfs-logo.png"); title: "Check files"; sub: ""; clicked => { root.check(); } }
@@ -550,7 +550,7 @@ export component MainWindow inherits Window {
     callback check-probe(string);
     // the page was opened: start empty like a fresh check.html
     callback check-opened();
-    // Ctrl+V outside the URL field: a files.tomasekvalla.cz link from the clipboard fills it
+    // Ctrl+V outside the URL field: a tvfs.tomasekvalla.cz link from the clipboard fills it
     callback check-paste();
 
     // The wheel over a nested box: 1 = queue list, 2 = textarea, 3 = raw ffprobe JSON. False when the box is
@@ -2460,7 +2460,7 @@ export component MainWindow inherits Window {
                                 spacing: 14px;
                                 // web .disclaimer-paragraphs: bold headings, links to the privacy pages
                                 StyledText {
-                                    text: @markdown("**IMPORTANT NOTICE:** You are uploading files to the publicly accessible internet. Anyone with the link can access them. To protect your privacy, never upload sensitive data and set the expiration date as short as possible. Please note that the site administrator has direct access to all stored files for maintenance and moderation purposes. More information about how we handle your data can be found on our [privacy page](https://files.tomasekvalla.cz/privacy).");
+                                    text: @markdown("**IMPORTANT NOTICE:** You are uploading files to the publicly accessible internet. Anyone with the link can access them. To protect your privacy, never upload sensitive data and set the expiration date as short as possible. Please note that the site administrator has direct access to all stored files for maintenance and moderation purposes. More information about how we handle your data can be found on our [privacy page](https://tvfs.tomasekvalla.cz/privacy).");
                                     default-color: Palette.dim;
                                     default-font-size: 11.84px;
                                     link-color: #2fffc4;
@@ -2474,7 +2474,7 @@ export component MainWindow inherits Window {
                                     link-clicked(url) => { root.open-link(url); }
                                 }
                                 StyledText {
-                                    text: @markdown("**DATA COLLECTION NOTICE:** We only collect data that is essential to keep the service functional, stable, and secure. This includes session tokens (so you don't have to log in every time) and your upload history for cross-device syncing. For security reasons, we also automatically log certain metadata for every transaction (including initiated or unfinished uploads). This includes the precise time, expiration date, file details, and network routing information (including your IP address and geographic location data). This data is securely stored for 4 months. It is never shared with third parties, and the site administrator (more details on who that is can be found on the [privacy page](https://files.tomasekvalla.cz/privacy)) does not intentionally inspect it unless a violation occurs. *Note on Cloudflare:* We use Cloudflare to ensure security and connectivity. They automatically process basic network metadata to protect the site from attacks. You can learn more about how they handle data in their [privacy policy](https://www.cloudflare.com/privacypolicy/).");
+                                    text: @markdown("**DATA COLLECTION NOTICE:** We only collect data that is essential to keep the service functional, stable, and secure. This includes session tokens (so you don't have to log in every time) and your upload history for cross-device syncing. For security reasons, we also automatically log certain metadata for every transaction (including initiated or unfinished uploads). This includes the precise time, expiration date, file details, and network routing information (including your IP address and geographic location data). This data is securely stored for 4 months. It is never shared with third parties, and the site administrator (more details on who that is can be found on the [privacy page](https://tvfs.tomasekvalla.cz/privacy)) does not intentionally inspect it unless a violation occurs. *Note on Cloudflare:* We use Cloudflare to ensure security and connectivity. They automatically process basic network metadata to protect the site from attacks. You can learn more about how they handle data in their [privacy policy](https://www.cloudflare.com/privacypolicy/).");
                                     default-color: Palette.dim;
                                     default-font-size: 11.84px;
                                     link-color: #2fffc4;
@@ -3323,7 +3323,7 @@ export component MainWindow inherits Window {
                                 }
                                 // `.subtitle`
                                 Text {
-                                    text: "Paste a files.tomasekvalla.cz link to inspect codec, bitrate, resolution, frame rate and more via ffprobe.";
+                                    text: "Paste a tvfs.tomasekvalla.cz link to inspect codec, bitrate, resolution, frame rate and more via ffprobe.";
                                     font-size: 12.8px;
                                     color: Palette.dim;
                                     wrap: word-wrap;
@@ -3367,7 +3367,7 @@ export component MainWindow inherits Window {
                                         height: parent.height;
                                         vertical-alignment: center;
                                         visible: root.check-url == "";
-                                        text: "https://files.tomasekvalla.cz/files/videos/...";
+                                        text: "https://tvfs.tomasekvalla.cz/files/videos/...";
                                         color: Palette.dim.with-alpha(0.5);
                                         font-size: 14.4px;
                                         overflow: elide;

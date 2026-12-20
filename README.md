@@ -2,7 +2,7 @@
 
 The native desktop client for [TVFS](https://github.com/TomasekValla/TVFS). Upload, share and open your files with real players instead of a browser tab. No Electron, no webview: Rust and [Slint](https://slint.dev), one small app.
 
-**[Install it](INSTALLATION.md)** · [Releases](https://github.com/TomasekValla/naTiVeFS/releases) · `files.tomasekvalla.cz`
+**[Install it](INSTALLATION.md)** · [Releases](https://github.com/TomasekValla/naTiVeFS/releases) · `tvfs.tomasekvalla.cz`
 
 [![Vibecoded with Claude](https://img.shields.io/badge/vibecoded%20with-Claude-D97757?style=flat-square)](https://claude.ai)
 
@@ -11,11 +11,32 @@ The native desktop client for [TVFS](https://github.com/TomasekValla/TVFS). Uplo
 curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh
 ```
 
+```bash
+# macOS (Apple Silicon)
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh
+```
+
 ```powershell
 # Windows
 irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1 | iex
 ```
 
+**Headless:** only the command line client, for servers, containers and AI agents. No app, no root or administrator rights, the signature is checked. `--headless` comes with the full-screen terminal interface, `--headless-mini` is the CLI alone (smallest).
+
+```bash
+# Linux (any distribution, one static file)
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless-mini
+# macOS (Apple Silicon)
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless
+curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless-mini
+```
+
+```powershell
+# Windows
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -Headless
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -HeadlessMini
+```
 ## The idea
 
 TVFS keeps your files exactly as you uploaded them. naTiVeFS does the same on your side: it plays, reads and shows them with native tools, sends audio to your device untouched if you ask for it, and sits quietly in the tray when you don't need it. When nothing changes on screen, it draws nothing.
@@ -57,7 +78,8 @@ naTiVeFS is still young, and more optimisation is coming in later versions.
 `naTiVeFS-cli` (Linux/macOS: `nativefs-cli`; short aliases `nativefscli` and `nativecli`) is a terminal client that shares the app's login and settings.
 
 - Run it without arguments for a full-screen interface: log in, pick files, upload, copy links, recent uploads, settings. `--theme dark|light|auto` picks the colours.
-- AI agents use a non-interactive, two-step mode that needs an existing login and never asks for credentials: `naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <file>... [--expire 7d] [--json]` prints a summary, a public-upload notice and a one-time code; running it again with `--confirm <CODE>` uploads. `naTiVeFS-cli --ai-help` prints instructions to give to an agent.
+- Without the interface: `nativecli login` (also over SSH; the password is not shown), `nativecli status`, `nativecli logout`. Servers without a desktop have no credential store, so the login goes to a file only your user can read.
+- AI agents use a non-interactive, two-step mode that needs an existing login and never asks for credentials: `nativecli up <file>... [--expire 7d] [--json]` prints a summary, a public-upload notice and a one-time code; running it again with `--confirm <CODE>` uploads. `nativecli get <link>` downloads, `nativecli rm <id>` deletes (two steps too). `nativecli --ai-help` prints instructions to give to an agent.
 
 ## Platforms
 

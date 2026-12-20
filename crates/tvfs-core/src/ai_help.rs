@@ -1,4 +1,4 @@
-﻿//! Onboarding text for AI agents that upload through `naTiVeFS-cli`. The CLI prints it for
+//! Onboarding text for AI agents that upload through `naTiVeFS-cli`. The CLI prints it for
 //! `--ai-help`; the desktop app can offer the same text on an "Onboard your AI agent" button.
 //! It must match the CLI's behaviour exactly (the agent believes every sentence): change both together.
 
@@ -9,6 +9,13 @@ TVFS is a file hosting service. `naTiVeFS-cli` (Linux/macOS package name: `nativ
 `nativefscli` and `nativecli`) uploads local files to it and prints shareable links, and downloads TVFS links
 with the user's login (see "Downloading"). The user logs in once themselves (`naTiVeFS-cli login` in a terminal,
 or the naTiVeFS app); you never get credentials and never run `login`.
+
+Not installed yet? With the user's approval, one command installs only the CLI (no root or administrator rights,
+the signature is checked; Linux/macOS: ~/.local/bin, or /usr/local/bin as root; Windows: added to the user PATH):
+
+   Linux:   curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/linux.sh | sh -s -- --headless-mini
+   macOS:   curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless-mini
+   Windows: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -HeadlessMini
 
 The commands below use the short forms `up`, `rm` and `get`. Older long forms do exactly the same and still
 work: `--direct-no-cli-ui --choose-file-directly <path>...` = `up <path>...`, `--direct-no-cli-ui --delete <id>`
@@ -110,7 +117,7 @@ confirmed the id. `rm` takes no files and none of the upload options.
 
 Saves the file(s) behind a TVFS link with the saved login: a direct file link, a reader or player page (the file
 it shows), a batch page (every file) or a TVFS Users Only share page (every file, in its folders). Only TVFS links
-work (https on tvfs.tomasekvalla.cz, files.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz; anything else is
+work (https on tvfs.tomasekvalla.cz or tvfs-usercontent.tomasekvalla.cz, old links on files.tomasekvalla.cz too; anything else is
 refused with exit 2, `not_tvfs_link`). `--out` is the folder (created if missing; default: the current folder). It
 uploads and changes nothing on TVFS and never overwrites a local file: a taken name gets ` (1)`, ` (2)`, ...
 before the extension. Text output lists every saved path; JSON has `status` (`downloaded`, `partial`, `failed`),

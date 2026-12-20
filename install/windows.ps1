@@ -3,7 +3,16 @@
 # The download is checked against the release's minisign signature before it runs. A file that does not match is
 # never started, and neither is one without a signature. Only when no checking tool works here does a red warning say so and
 # the install go on.
+#
+# Only the command line client (servers, AI agents; no app, no administrator rights, nothing in the Start menu):
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -Headless
+#   ... -HeadlessMini     the same without the full-screen terminal interface (smallest)
+# (or set $env:NATIVEFS_INSTALL = "headless" / "headless-mini" before the irm | iex line)
+param([switch]$Headless, [switch]$HeadlessMini)
 $ErrorActionPreference = "Stop"
+$variant = if ($HeadlessMini -or $env:NATIVEFS_INSTALL -eq "headless-mini") { "headless-mini-no-tui-no-app" }
+    elseif ($Headless -or $env:NATIVEFS_INSTALL -eq "headless") { "headless-no-app" }
+    else { "" }
 $repo = "TomasekValla/naTiVeFS"
 $publicKey = "RWSQa45JZ1TSMKJ+gVjv+fsOf40z6FcRFMCMz2CplMxl40yszLg0URRu"
 
@@ -228,9 +237,12 @@ function Show-UnverifiedWarning([string]$why) {
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 # the newest stable release (pre-releases are for testers, like in the app's updater)
 $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
-$name = "naTiVeFS-windows-$arch-setup.exe"
+$name = if ($variant) { "naTiVeFS-windows-$arch-$variant.zip" } else { "naTiVeFS-windows-$arch-setup.exe" }
 $asset = $release.assets | Where-Object name -eq $name
-if (-not $asset) { throw "No $name in $($release.tag_name)" }
+if (-not $asset) {
+    if ($variant) { throw "$($release.tag_name) has no $name (the headless builds come with 1.4 and later). Nothing was installed." }
+    throw "No $name in $($release.tag_name)"
+}
 
 $dir = Join-Path ([IO.Path]::GetTempPath()) "nativefs-install-$PID"
 New-Item -ItemType Directory -Force $dir | Out-Null
@@ -254,6 +266,24 @@ try {
         Write-Host "Signature verified." -ForegroundColor Green
     } else {
         Show-UnverifiedWarning $result
+    }
+    if ($variant) {
+        # its own folder, so it never mixes with the app's install folder (and its uninstaller)
+        $dest = Join-Path $env:LOCALAPPDATA "Programs\naTiVeFS-cli"
+        $unpacked = Join-Path $dir "x"
+        Expand-Archive -LiteralPath $setup -DestinationPath $unpacked -Force
+        if (-not (Test-Path (Join-Path $unpacked "naTiVeFS-cli.exe"))) { throw "$name holds no naTiVeFS-cli.exe. Nothing was installed." }
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        Copy-Item (Join-Path $unpacked "*") $dest -Force
+        $userPath = "" + [Environment]::GetEnvironmentVariable("Path", "User")
+        if (-not (($userPath -split ";") -contains $dest)) {
+            [Environment]::SetEnvironmentVariable("Path", (($userPath.TrimEnd(";"), $dest) -join ";").TrimStart(";"), "User")
+            $env:Path = "$env:Path;$dest"
+        }
+        $version = & (Join-Path $dest "naTiVeFS-cli.exe") --version
+        Write-Host "$version is installed in $dest (on your PATH for new terminals)."
+        Write-Host "Next: a person logs in once with: nativecli login   (AI agents: nativecli --ai-help)"
+        return
     }
     Start-Process $setup -ArgumentList "/S" -Wait
     Write-Host "naTiVeFS $($release.tag_name) is installed. Find it in the Start menu."

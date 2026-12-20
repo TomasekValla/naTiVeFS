@@ -1,4 +1,4 @@
-//! The File Check page (page 2, the web's `check.html`): paste a files.tomasekvalla.cz link,
+//! The File Check page (page 2, the web's `check.html`): paste a tvfs.tomasekvalla.cz link,
 //! `POST /api/probe`, show the container, the streams and the raw ffprobe JSON.
 
 use std::sync::atomic::{AtomicU64, Ordering};

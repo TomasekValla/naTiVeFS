@@ -1,5 +1,5 @@
 //! The File Check page (web `check.html`): `POST /api/probe` returns an ffprobe summary of a
-//! files.tomasekvalla.cz URL; this turns it into the rows the page shows, with the web's formatting.
+//! tvfs.tomasekvalla.cz URL; this turns it into the rows the page shows, with the web's formatting.
 
 use serde_json::Value;
 
@@ -459,8 +459,8 @@ mod tests {
 
     #[test]
     fn file_name_from_url() {
-        assert_eq!(url_file_name("https://files.tomasekvalla.cz/files/videos/a%20b.mp4"), "a%20b.mp4");
-        assert_eq!(url_file_name("https://files.tomasekvalla.cz/files/videos/a b.mp4"), "a%20b.mp4");
+        assert_eq!(url_file_name("https://tvfs.tomasekvalla.cz/files/videos/a%20b.mp4"), "a%20b.mp4");
+        assert_eq!(url_file_name("https://tvfs.tomasekvalla.cz/files/videos/a b.mp4"), "a%20b.mp4");
         assert_eq!(url_file_name("clip.mp4"), "clip.mp4");
     }
 
@@ -480,7 +480,7 @@ mod tests {
             {"index":1,"codec_type":"audio","codec_name":"aac","codec_long_name":"AAC","sample_rate":"48000","channels":2,
              "channel_layout":"stereo","bit_rate":"128000","duration":"10.000000"},
             {"index":2,"codec_type":"subtitle","codec_name":"mov_text"}],
-          "format":{"filename":"https://files.tomasekvalla.cz/files/videos/clip.mp4","format_name":"mov,mp4","format_long_name":"QuickTime / MOV",
+          "format":{"filename":"https://tvfs.tomasekvalla.cz/files/videos/clip.mp4","format_name":"mov,mp4","format_long_name":"QuickTime / MOV",
             "duration":"10.010000","size":"5400000","bit_rate":"4316000","nb_streams":3},
           "raw":{"streams":[],"format":{"z":1,"a":2}}}"#;
         let p = parse(body).unwrap();

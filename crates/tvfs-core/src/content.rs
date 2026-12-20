@@ -397,7 +397,7 @@ mod tests {
     fn hostile_pages_cannot_point_at_local_files_or_the_network() {
         let page = Url::parse("https://tvfs.tomasekvalla.cz/files/text/x_md_tvfsreader.html").unwrap();
         for target in ["file:///C:/Windows/win.ini", "file://attacker/share/x.md", "http://192.168.1.10/x.md",
-            "http://127.0.0.1:9000/files/text/a.md", "https://files.tomasekvalla.cz:8443/files/text/a.md",
+            "http://127.0.0.1:9000/files/text/a.md", "https://tvfs.tomasekvalla.cz:8443/files/text/a.md",
             "https://evil.example/files/text/a.md", "https://tvfs.tomasekvalla.cz/admin.html"] {
             let html = format!("<title>x.md — TVFS MD Reader</title><script>fetch({:?})</script>", target);
             let c = parse_reader_page(&html, page.as_str()).unwrap();
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn batch_pages_keep_only_tvfs_files() {
-        let page = Url::parse("https://files.tomasekvalla.cz/files/batch/b.html").unwrap();
+        let page = Url::parse("https://tvfs.tomasekvalla.cz/files/batch/b.html").unwrap();
         let b = BatchPage { id: "b".into(), page_link: "file:///x".into(), page_styled: String::new(), subtitle: String::new(),
             expire_note: String::new(), sizes: vec!["1 MB".into(), "2 MB".into()], files: vec![
                 BatchFile { url: "https://tvfs-usercontent.tomasekvalla.cz/files/pictures/a.png".into(), name: "a".into(), styled: String::new() },
@@ -426,19 +426,19 @@ mod tests {
     const MD_PAGE: &str = r#"<!DOCTYPE html><html><head><title>notes &amp; ideas.md — TVFS MD Reader</title></head><body>
 <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
 <script>
-fetch("https://files.tomasekvalla.cz/files/text/notes_123.md")
+fetch("https://tvfs.tomasekvalla.cz/files/text/notes_123.md")
 .then(function(r){})
 </script></body></html>"#;
 
     const PROTECTED_TXT: &str = r#"<html><head><title>log.txt — TVFS Users Only Reader</title></head><body><script>
-  fetch("https://files.tomasekvalla.cz/api/protected/ab12/file/0", { credentials: 'include' })
+  fetch("https://tvfs.tomasekvalla.cz/api/protected/ab12/file/0", { credentials: 'include' })
 var GATE_API = '/api/protected/' + "ab12";
 </script></body></html>"#;
 
     const AUDIO_PAGE: &str = r#"<html><head><title>Song <1>.flac — TVFS Audio Player</title></head><body>
-<audio id="audio" src="https://files.tomasekvalla.cz/files/audio/song.flac" preload="metadata"></audio>
+<audio id="audio" src="https://tvfs.tomasekvalla.cz/files/audio/song.flac" preload="metadata"></audio>
 <script>
-var AUDIO_URL = "https://files.tomasekvalla.cz/files/audio/song.flac";
+var AUDIO_URL = "https://tvfs.tomasekvalla.cz/files/audio/song.flac";
 var TRACK_BPM = 120;
 </script></body></html>"#;
 
@@ -446,7 +446,7 @@ var TRACK_BPM = 120;
     const AUDIO_PAGE_V2: &str = r#"<html><head><title>Stars &amp; Night.flac — TVFS Audio Player</title></head><body>
 <audio id="audio" preload="metadata"></audio>
 <script type="text/plain" id="workletSrc">var AUDIO_URL = "decoy";</script>
-<script>window.TVFS_PLAYER = {"audioUrl":"https://files.tomasekvalla.cz/files/audio/stars_<1>.flac","bpm":128,"lufs":-4.7,"gated":false,"icons":{"play":"<svg>"}};</script>
+<script>window.TVFS_PLAYER = {"audioUrl":"https://tvfs.tomasekvalla.cz/files/audio/stars_<1>.flac","bpm":128,"lufs":-4.7,"gated":false,"icons":{"play":"<svg>"}};</script>
 </body></html>"#;
 
     const BATCH_PAGE: &str = r#"<html><body><div class="container">
@@ -459,9 +459,9 @@ var TRACK_BPM = 120;
     <p class="expire-note">These files expire on October 30, 2026</p>
     </div>
     <script>
-    const files = [{"url":"https://files.tomasekvalla.cz/files/pictures/a.png","name":"a.png","styled":"[🖼️ a.png](https://files.tomasekvalla.cz/files/pictures/a.png)"},{"url":"https://files.tomasekvalla.cz/files/download/b.mkv","name":"b <1>.mkv","styled":"[x](y)"}];
-    const pageLink = "https://files.tomasekvalla.cz/files/batch/batch_1_ab.html";
-    const pageStyled = "[2 Files (3.5 MB) - TomasekValla Filestream System](https://files.tomasekvalla.cz/files/batch/batch_1_ab.html)";
+    const files = [{"url":"https://tvfs.tomasekvalla.cz/files/pictures/a.png","name":"a.png","styled":"[🖼️ a.png](https://tvfs.tomasekvalla.cz/files/pictures/a.png)"},{"url":"https://tvfs.tomasekvalla.cz/files/download/b.mkv","name":"b <1>.mkv","styled":"[x](y)"}];
+    const pageLink = "https://tvfs.tomasekvalla.cz/files/batch/batch_1_ab.html";
+    const pageStyled = "[2 Files (3.5 MB) - TomasekValla Filestream System](https://tvfs.tomasekvalla.cz/files/batch/batch_1_ab.html)";
     const batchId = "batch_1_ab";
     </script></body></html>"#;
 
@@ -479,7 +479,7 @@ var TRACK_BPM = 120;
     #[test]
     fn md_reader_page() {
         let c = parse_reader_page(MD_PAGE, "p").unwrap();
-        assert_eq!(c.url, "https://files.tomasekvalla.cz/files/text/notes_123.md");
+        assert_eq!(c.url, "https://tvfs.tomasekvalla.cz/files/text/notes_123.md");
         assert_eq!(c.name, "notes & ideas.md");
         assert_eq!(c.kind, ContentKind::Markdown);
         assert!(!c.protected);
@@ -489,7 +489,7 @@ var TRACK_BPM = 120;
     #[test]
     fn protected_text_reader_page() {
         let c = parse_reader_page(PROTECTED_TXT, "p").unwrap();
-        assert_eq!(c.url, "https://files.tomasekvalla.cz/api/protected/ab12/file/0");
+        assert_eq!(c.url, "https://tvfs.tomasekvalla.cz/api/protected/ab12/file/0");
         assert_eq!(c.kind, ContentKind::Text);
         assert!(c.protected);
     }
@@ -497,7 +497,7 @@ var TRACK_BPM = 120;
     #[test]
     fn audio_page() {
         let c = parse_audio_page(AUDIO_PAGE, "p").unwrap();
-        assert_eq!(c.url, "https://files.tomasekvalla.cz/files/audio/song.flac");
+        assert_eq!(c.url, "https://tvfs.tomasekvalla.cz/files/audio/song.flac");
         assert_eq!(c.kind, ContentKind::Audio);
         assert!(parse_reader_page(AUDIO_PAGE, "p").is_none());
     }
@@ -505,7 +505,7 @@ var TRACK_BPM = 120;
     #[test]
     fn audio_page_v2() {
         let d = parse_audio_data(AUDIO_PAGE_V2).unwrap();
-        assert_eq!(d.audio_url, "https://files.tomasekvalla.cz/files/audio/stars_<1>.flac");
+        assert_eq!(d.audio_url, "https://tvfs.tomasekvalla.cz/files/audio/stars_<1>.flac");
         assert_eq!(d.bpm, Some(128.0));
         assert_eq!(d.lufs, Some(-4.7));
         let c = parse_audio_page(AUDIO_PAGE_V2, "p").unwrap();
@@ -544,8 +544,8 @@ var TRACK_BPM = 120;
             total_size: 5,
             expires_at: 0,
         };
-        let c = meta.content(&Url::parse("https://files.tomasekvalla.cz").unwrap(), &meta.files[0]);
-        assert_eq!(c.url, "https://files.tomasekvalla.cz/api/protected/ab12/file/1");
+        let c = meta.content(&Url::parse("https://tvfs.tomasekvalla.cz").unwrap(), &meta.files[0]);
+        assert_eq!(c.url, "https://tvfs.tomasekvalla.cz/api/protected/ab12/file/1");
         assert_eq!(c.name, "clip.mp4");
         assert_eq!(c.kind, ContentKind::Video);
         assert!(c.protected);

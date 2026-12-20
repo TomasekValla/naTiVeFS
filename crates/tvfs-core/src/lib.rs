@@ -23,7 +23,7 @@ pub use error::{Error, Result};
 /// The TVFS server this app talks to. Hardcoded by design (TVFS is not meant
 /// for third-party self-hosting). Can be overridden at *build* time with the
 /// `NATIVEFS_BASE_URL` environment variable (useful for local testing).
-pub const DEFAULT_BASE_URL: &str = "https://files.tomasekvalla.cz";
+pub const DEFAULT_BASE_URL: &str = "https://tvfs.tomasekvalla.cz";
 
 static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 

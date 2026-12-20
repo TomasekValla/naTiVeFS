@@ -267,9 +267,9 @@ mod tests {
             tx.send(m).unwrap();
         });
 
-        send(&Message::Open("https://files.tomasekvalla.cz/files/audio/a.flac".into())).unwrap();
+        send(&Message::Open("https://tvfs.tomasekvalla.cz/files/audio/a.flac".into())).unwrap();
         let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(got, Message::Open("https://files.tomasekvalla.cz/files/audio/a.flac".into()));
+        assert_eq!(got, Message::Open("https://tvfs.tomasekvalla.cz/files/audio/a.flac".into()));
 
         assert_eq!(send_ack(&Message::Ping, Duration::from_secs(5)).unwrap(), Delivery::Handled);
         assert_eq!(send_ack(&Message::Show, Duration::from_secs(5)).unwrap(), Delivery::Unconfirmed);
@@ -278,7 +278,7 @@ mod tests {
 
         // a connection that never finishes its line must not block the next hand-over
         let mut silent = Stream::connect(socket_name().to_ns_name::<GenericNamespaced>().unwrap()).unwrap();
-        silent.write_all(b"{\"Open\":\"https://files.tomasekvalla.cz/files/aud").unwrap();
+        silent.write_all(b"{\"Open\":\"https://tvfs.tomasekvalla.cz/files/aud").unwrap();
         silent.flush().unwrap();
         send(&Message::Upload(vec!["a.txt".into()])).unwrap();
         // (the earlier messages of this test are still queued before it)
