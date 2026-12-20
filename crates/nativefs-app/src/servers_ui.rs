@@ -159,9 +159,10 @@ fn restart() -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        // `ping -n 2` waits about a second without needing a console for `timeout`
-        let line = format!("ping -n 2 127.0.0.1 >nul & start \"\" \"{}\"", exe.display());
-        Command::new("cmd").args(["/C", &line]).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+        // `ping -n 2` waits about a second without needing a console for `timeout`. raw_arg: cmd does not understand
+        // the \" escaping of normal arguments (the quoted path broke and Windows started another installed copy).
+        let line = format!("/C ping -n 2 127.0.0.1 >nul & start \"\" \"{}\"", exe.display());
+        Command::new("cmd").raw_arg(&line).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
     }
     #[cfg(not(windows))]
     {
