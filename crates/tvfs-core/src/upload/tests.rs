@@ -727,3 +727,62 @@ async fn fallback_errors_name_the_http_status() {
         other => panic!("expected a failed share, got {other:?}"),
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_files_of_a_batch_can_be_sent_again_before_it_is_closed() {
+    let (server, state) = fake_server().await;
+    state.always_broken.store(true, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let (pa, a) = data_file(dir.path(), "big.bin", 26 * MIB, 30);
+    let (pb, _) = data_file(dir.path(), "small.txt", 1000, 31);
+    let files = vec![inspect(&pa, None).unwrap(), inspect(&pb, None).unwrap()];
+    let up = uploader(&server.uri(), Arc::new(ResumeStore::in_memory()));
+    let req = request(files, ChunkMode::Fixed { count: 1, size_mb: 26 });
+    let run = Run::new(req.files.iter().map(|f| (f.upload_name(), f.size)), Control::default());
+    run.enable_retry_prompt();
+    // the "user": waits for the question, repairs the server, answers "retry"
+    let asked = Arc::new(AtomicU32::new(0));
+    let user = {
+        let (run, state, asked) = (run.clone(), state.clone(), asked.clone());
+        tokio::spawn(async move {
+            loop {
+                let n = run.snapshot().ask_retry;
+                if n > 0 {
+                    asked.store(n, Ordering::SeqCst);
+                    assert_eq!(state.batch_completed.load(Ordering::SeqCst), 0, "the batch stays open while asking");
+                    assert_eq!(run.files[0].phase(), Phase::Failed);
+                    state.always_broken.store(false, Ordering::SeqCst);
+                    run.answer_retry(true);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    };
+    let report = up.run(req, run.clone(), no_events()).await;
+    user.await.unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    let Outcome::Batch { files, batch } = report.outcome else { panic!("batch expected") };
+    assert!(batch.is_ok());
+    assert!(files.iter().all(|f| f.result.is_ok()), "{files:?}");
+    assert_eq!(files[0].name, "big.bin", "the retried file keeps its place");
+    assert_eq!(state.batch_completed.load(Ordering::SeqCst), 1);
+    assert!(state.assembled.lock().unwrap().iter().any(|(n, d)| n == "big.bin" && *d == a));
+    assert!(run.files.iter().all(|f| f.phase() == Phase::Done));
+    assert_eq!(run.snapshot().ask_retry, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_prompt_a_batch_with_a_failed_file_closes_at_once() {
+    let (server, state) = fake_server().await;
+    state.always_broken.store(true, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let (pa, _) = data_file(dir.path(), "big.bin", 26 * MIB, 32);
+    let (pb, _) = data_file(dir.path(), "small.txt", 1000, 33);
+    let files = vec![inspect(&pa, None).unwrap(), inspect(&pb, None).unwrap()];
+    let up = uploader(&server.uri(), Arc::new(ResumeStore::in_memory()));
+    let (report, _, _) = run_upload(&up, request(files, ChunkMode::Fixed { count: 1, size_mb: 26 })).await;
+    let Outcome::Batch { files, .. } = report.outcome else { panic!("batch expected") };
+    assert!(files[0].result.is_err() && files[1].result.is_ok(), "{files:?}");
+    assert_eq!(state.batch_completed.load(Ordering::SeqCst), 1);
+}

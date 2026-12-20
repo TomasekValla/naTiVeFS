@@ -2525,6 +2525,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        let (shared, weak) = (shared.clone(), weak.clone());
+        ui.on_pf_fold(move |fold| {
+            if let Some(ui) = weak.upgrade() {
+                upload_ui::fold_clicked(&ui, &shared, fold);
+            }
+        });
+    }
+    {
+        let (shared, weak) = (shared.clone(), weak.clone());
+        ui.on_retry_answer(move |retry| {
+            if let Some(ui) = weak.upgrade() {
+                upload_ui::retry_answer(&ui, &shared, retry);
+            }
+        });
+    }
+    {
         let weak = weak.clone();
         ui.on_cancel_clicked(move |shift| {
             if let Some(ui) = weak.upgrade() {
@@ -2726,6 +2742,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     servers_ui::install(&ui, &shared);
+    // debug builds: `NATIVEFS_UPLOAD_FILES=<path>;<path>...` queues these files and starts the upload a few
+    // seconds later (once the login is known): the real upload flow without the system file dialog
+    if let Some(list) = crate::debug::var("NATIVEFS_UPLOAD_FILES") {
+        let paths: Vec<PathBuf> = list.split(';').filter(|p| !p.is_empty()).map(PathBuf::from).collect();
+        upload_ui::add_paths(&ui, paths);
+        let (weak, shared) = (ui.as_weak(), shared.clone());
+        slint::Timer::single_shot(Duration::from_secs(4), move || {
+            if let Some(ui) = weak.upgrade() {
+                upload_ui::start_upload(&ui, &shared);
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         ui.on_copy_ai_help(move || {

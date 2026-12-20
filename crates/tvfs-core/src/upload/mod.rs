@@ -2,6 +2,7 @@
 //! back-pressure, resume, statistics and the engine that runs them.
 
 pub mod backoff;
+pub mod clock;
 pub mod engine;
 pub mod file;
 pub mod plan;
@@ -13,6 +14,7 @@ pub use engine::{protected_limit_message, Event, FileResult, Outcome, RunReport,
 pub use file::{inspect, walk_folder, AiLevel, Rejected, UploadFile};
 pub use plan::{ChunkMode, ChunkPlan};
 pub use resume::{ResumeRecord, ResumeStore};
+pub use clock::{elapsed_text, left_text, short_size, BatchClock, ClockView};
 pub use run::{Control, Phase, Run, RunStatus, Snapshot};
 pub use stats::{HistoryStore, StatsReport};
 

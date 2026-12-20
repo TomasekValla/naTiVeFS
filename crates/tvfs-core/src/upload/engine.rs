@@ -1187,18 +1187,18 @@ impl Uploader {
         let mut running = FuturesUnordered::new();
         // (file index, its claim state) of the files in flight
         let mut slots: Vec<(usize, Arc<FileSlot>)> = Vec::new();
-        let mut next = 0usize;
+        // files still to start, in order (a retry puts the failed ones back)
+        let mut queue: VecDeque<usize> = (0..n).collect();
         let mut paused = run.control.paused_rx();
         loop {
             // the next file starts once every running one has claimed all of its chunks
-            while next < n
+            while !queue.is_empty()
                 && running.len() < self.file_concurrency
                 && !ctx.cancelled()
                 && !*paused.borrow_and_update()
                 && slots.iter().all(|(_, s)| s.fully_claimed.load(Ordering::Acquire))
             {
-                let idx = next;
-                next += 1;
+                let Some(idx) = queue.pop_front() else { break };
                 let file = req.files[idx].clone();
                 let slot = Arc::new(FileSlot { fully_claimed: AtomicBool::new(false) });
                 slots.push((idx, slot.clone()));
@@ -1214,8 +1214,18 @@ impl Uploader {
                     (idx, r)
                 });
             }
-            if running.is_empty() && (next >= n || ctx.cancelled()) {
-                break;
+            if running.is_empty() && (queue.is_empty() || ctx.cancelled()) {
+                // failed files of a batch can be sent again while it is still open
+                let failed: Vec<usize> = (0..n).filter(|i| matches!(results[*i], Some(Err(_)))).collect();
+                if !multi || failed.is_empty() || ctx.cancelled() || !run.ask_retry(failed.len() as u32).await {
+                    break;
+                }
+                for i in failed {
+                    results[i] = None;
+                    run.file_reset(i);
+                    queue.push_back(i);
+                }
+                continue;
             }
             let claimed = ctx.claimed.notified();
             let cancelled = ctx.cancelled();
@@ -1229,8 +1239,8 @@ impl Uploader {
                             results[idx] = Some(Ok(resp));
                         }
                         Err(e) => {
-                            run.files[idx].set_phase(Phase::Failed);
                             let msg = e.message();
+                            run.file_failed(idx, &msg);
                             events(Event::FileFailed(idx, msg.clone()));
                             results[idx] = Some(Err(msg));
                         }

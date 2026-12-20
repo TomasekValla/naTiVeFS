@@ -23,6 +23,7 @@ Debug builds only:
 | `NATIVEFS_PAGE=settings\|check` | Opens that page of the main window. |
 | `NATIVEFS_SCROLL=<px>` | Scrolls the main page (screenshots of its lower parts). |
 | `NATIVEFS_MODE=files\|folders\|create\|text` | Opens that upload mode of the main window. |
+| `NATIVEFS_UPLOAD_FILES=<path>;<path>...` | Queues these files and starts the upload 4 s after the start (real upload, no file dialog). |
 | `NATIVEFS_UPLOAD_DEMO=<n>` | Shows the upload progress card with `n` made-up files, one finishing every 700 ms (no server). |
 | `NATIVEFS_SNAPSHOT=<file.png>[,<ms>][;...]` | Saves the main window as a PNG after `<ms>` (default 2500): screenshots of the app window itself, without capturing the screen. Several `;`-separated shots are taken in turn. |
 | `NATIVEFS_AUDIO_SNAPSHOT=<file.png>[,<ms>][;...]` | The same for the audio player window. |

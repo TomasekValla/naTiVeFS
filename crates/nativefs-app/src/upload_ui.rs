@@ -15,7 +15,10 @@ use tvfs_core::fmt::{fmt_bytes, fmt_speed_mbps, fmt_speed_mbs, fmt_speed_mbs_par
 use tvfs_core::models::{BatchCompleteResponse, ProtectedShareResponse, UploadCompleteResponse};
 use tvfs_core::upload::plan::{commit_fixed, evaluate_fixed, ChunkMode, FixedWarning};
 use tvfs_core::upload::stats::{ComparisonKind, StatsReport};
-use tvfs_core::upload::{inspect, walk_folder, AiLevel, Control, Event, Outcome, Phase, Run, RunReport, RunStatus, UploadFile, UploadRequest};
+use tvfs_core::upload::{
+    elapsed_text, inspect, left_text, short_size, walk_folder, AiLevel, BatchClock, Control, Event, Outcome, Phase, Run, RunReport, RunStatus,
+    Snapshot, UploadFile, UploadRequest,
+};
 
 use crate::{copy_to_clipboard, on_ui, push_recent, LocalShare, Shared};
 use crate::{BatchRow, FileProgressRow, MainWindow, MetricTile, PillState, QueueRow};
@@ -56,6 +59,15 @@ struct UiState {
     chunk_msg_timer: Option<slint::Timer>,
     /// Files the voice recorder made: always voice notes (no "Upload as" choice).
     recorded: Vec<PathBuf>,
+    /// A multi-file upload: the numbers of its overall block, and which folded groups of the list are open.
+    batch: Option<BatchView>,
+}
+
+struct BatchView {
+    clock: BatchClock,
+    t0: std::time::Instant,
+    show_done: bool,
+    show_waiting: bool,
 }
 
 thread_local! {
@@ -515,14 +527,17 @@ pub fn start_upload(ui: &MainWindow, shared: &Arc<Shared>) {
     ui.set_prog_mbps("-- Mbps".into());
     ui.set_prog_avg("AVG: -- MB/s".into());
     let multi = files.len() > 1 && !protected;
-    let rows: Vec<FileProgressRow> = if multi {
-        files.iter().map(|f| FileProgressRow { name: f.upload_name().into(), pct: 0.0, state: 0, status: "wait".into() }).collect()
-    } else {
-        Vec::new()
-    };
-    ui.set_per_file(ModelRc::new(VecModel::from(rows)));
-    ui.set_pf_active(-1);
-    with_state(|s| s.run = Some(run.clone()));
+    if multi {
+        // failed files can be sent again before the batch is closed (Retry failed / Finish without them)
+        run.enable_retry_prompt();
+    }
+    ui.set_batch_mode(multi);
+    ui.set_ask_retry(0);
+    ui.set_per_file(ModelRc::new(VecModel::<FileProgressRow>::default()));
+    with_state(|s| {
+        s.run = Some(run.clone());
+        s.batch = multi.then(|| BatchView { clock: BatchClock::new(), t0: std::time::Instant::now(), show_done: false, show_waiting: false });
+    });
     *shared.active_run.lock().unwrap() = Some(run.clone());
     start_render_timer(ui, shared);
 
@@ -564,12 +579,11 @@ pub fn start_render_timer(ui: &MainWindow, shared: &Arc<Shared>) {
 pub fn demo_progress(ui: &MainWindow, n: usize) {
     let n = n.max(2);
     ui.set_uploading(true);
-    ui.set_prog_status(format!("Uploading file 1/{n}").into());
-    let rows: Vec<FileProgressRow> =
-        (0..n).map(|i| FileProgressRow { name: format!("photo-{:03}.jpg", i + 1).into(), pct: 0.0, state: 0, status: "wait".into() }).collect();
+    ui.set_batch_mode(true);
+    ui.set_prog_status(format!("Uploading 1 of {n} files").into());
+    let rows: Vec<FileProgressRow> = (0..n).map(|i| file_row(&format!("photo-{:03}.jpg", i + 1), 0, 0.0, "waiting".into(), "")).collect();
     let model = std::rc::Rc::new(VecModel::from(rows));
     ui.set_per_file(ModelRc::from(model.clone()));
-    ui.set_pf_active(-1);
     let step = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let timer = slint::Timer::default();
     let weak = ui.as_weak();
@@ -582,11 +596,10 @@ pub fn demo_progress(ui: &MainWindow, n: usize) {
             return;
         }
         let mut row = model.row_data(i).unwrap();
-        (row.state, row.pct, row.status) = if half { (2, 1.0, "✓".into()) } else { (1, 0.5, "50%".into()) };
+        (row.state, row.pct, row.status) = if half { (3, 1.0, "done".into()) } else { (1, 0.5, "50%".into()) };
         model.set_row_data(i, row);
         if !half {
-            ui.set_pf_active(i as i32);
-            ui.set_prog_status(format!("Uploading file {}/{n}", i + 1).into());
+            ui.set_prog_status(format!("Uploading {} of {n} files", i + 1).into());
         }
         ui.set_prog_frac((s + 1) as f32 / (2 * n) as f32);
         step.set(s + 1);
@@ -625,6 +638,10 @@ fn render(weak: &Weak<MainWindow>, shared: &Arc<Shared>, run: &Arc<Run>) {
         return;
     }
     let s = run.snapshot();
+    if with_state(|st| st.batch.is_some()) {
+        render_batch(&ui, shared, &s);
+        return;
+    }
     let n = s.files.len();
     let frac = if s.total > 0 { s.done as f64 / s.total as f64 } else { 0.0 };
     let pct = (frac * 100.0).round() as u32;
@@ -644,7 +661,6 @@ fn render(weak: &Weak<MainWindow>, shared: &Arc<Shared>, run: &Arc<Run>) {
                 },
                 false,
             ),
-            _ if ui.get_per_file().row_count() > 1 => (format!("Uploading file {}/{} — overall {pct}%", s.current_file + 1, n), false),
             _ if protected => (ui.get_prog_status().to_string(), false),
             _ => ("Uploading...".to_string(), false),
         }
@@ -674,29 +690,6 @@ fn render(weak: &Weak<MainWindow>, shared: &Arc<Shared>, run: &Arc<Run>) {
     } else if s.resumed_flash {
         ui.set_prog_color(slint::Color::from_rgb_u8(0xa2, 0x9b, 0xfe));
     }
-    // per-file rows
-    let model = ui.get_per_file();
-    if let Some(vm) = model.as_any().downcast_ref::<VecModel<FileProgressRow>>() {
-        if let Some(a) = s.files.iter().position(|(phase, _, _)| matches!(phase, Phase::Active)) {
-            ui.set_pf_active(a as i32);
-        }
-        for (i, (phase, bytes, size)) in s.files.iter().enumerate() {
-            let Some(mut row) = vm.row_data(i) else { continue };
-            let p = if *size > 0 { *bytes as f32 / *size as f32 } else { 1.0 };
-            let (state, status) = match phase {
-                Phase::Waiting => (0, "wait".to_string()),
-                Phase::Active => (1, format!("{}%", (p * 100.0).round() as u32)),
-                Phase::Done => (2, "✓".to_string()),
-                Phase::Failed => (3, "✗".to_string()),
-            };
-            if row.state != state || row.status.as_str() != status || (row.pct - p).abs() > 0.001 {
-                row.state = state;
-                row.status = status.into();
-                row.pct = p;
-                vm.set_row_data(i, row);
-            }
-        }
-    }
     // the window title shows the progress, like the web's tab title
     let eta = s.eta_s.map_or_else(|| if s.speed_mbs.is_some() { "--".to_string() } else { "Calculating…".to_string() }, fmt_time);
     ui.set_title_text(
@@ -716,11 +709,230 @@ fn render(weak: &Weak<MainWindow>, shared: &Arc<Shared>, run: &Arc<Run>) {
     }
 }
 
+/// Files waiting below the ones being sent that stay listed before the rest is folded.
+const WAITING_SHOWN: usize = 3;
+
+fn file_row(name: &str, state: i32, pct: f32, status: String, reason: &str) -> FileProgressRow {
+    FileProgressRow { kind: 0, name: name.into(), state, pct, status: status.into(), reason: reason.into(), fold: 0, open: false }
+}
+
+fn fold_row(text: String, fold: i32, open: bool) -> FileProgressRow {
+    FileProgressRow { kind: 1, name: text.into(), state: 0, pct: 0.0, status: "".into(), reason: "".into(), fold, open }
+}
+
+/// The overall block of a multi-file upload and its short list (the web's 10b-batch-progress.js).
+fn render_batch(ui: &MainWindow, shared: &Arc<Shared>, s: &Snapshot) {
+    let n = s.files.len();
+    let names: Vec<String> = with_state(|st| st.run.as_ref().map(|r| r.files.iter().map(|f| f.name.clone()).collect()).unwrap_or_default());
+    // a file whose bytes are all sent waits for the server (assembly / storing): "processing"
+    let processing = |phase: &Phase, bytes: u64, size: u64| matches!(phase, Phase::Active) && size > 0 && bytes >= size;
+    let mut sent = 0u64;
+    let mut total = 0u64;
+    let (mut done_n, mut failed_n, mut done_bytes) = (0usize, 0usize, 0u64);
+    let mut sending = false;
+    for (phase, bytes, size) in &s.files {
+        match phase {
+            Phase::Done => {
+                sent += size;
+                total += size;
+                done_n += 1;
+                done_bytes += size;
+            }
+            Phase::Failed => failed_n += 1,
+            Phase::Active => {
+                sent += (*bytes).min(*size);
+                total += size;
+                sending |= !processing(phase, *bytes, *size);
+            }
+            Phase::Waiting => total += size,
+        }
+    }
+    let unfinished = n - done_n - failed_n;
+    let asking = s.ask_retry > 0;
+    let finishing = !asking && !s.cancelled && unfinished == 0 && done_n > 0;
+    let idle = s.paused || asking;
+    let Some((view, show_done, show_waiting)) = with_state(|st| {
+        st.batch.as_mut().map(|b| {
+            let now = b.t0.elapsed().as_secs_f64();
+            (b.clock.tick(now, sent, total, unfinished, idle, sending), b.show_done, b.show_waiting)
+        })
+    }) else {
+        return;
+    };
+
+    // header: what the rest of the run says (paused, reconnecting, ...) wins over the live line
+    let (status, dots) = if s.cancelled {
+        ("Cancelled".to_string(), false)
+    } else if s.paused {
+        (if s.requests > 0 { "Finishing current chunk…".to_string() } else { "Paused".to_string() }, false)
+    } else if asking {
+        (format!("{} file{} failed", s.ask_retry, if s.ask_retry == 1 { "" } else { "s" }), false)
+    } else if finishing {
+        ("Finishing…".to_string(), false)
+    } else {
+        match s.status {
+            RunStatus::Reconnecting => ("Reconnecting".to_string(), true),
+            RunStatus::Busy => ("Server busy, slowing down".to_string(), true),
+            RunStatus::Resuming { chunks, total } => (
+                match total {
+                    Some(t) => format!("Resuming — {chunks}/{t} chunks already uploaded"),
+                    None => format!("Resuming — {chunks} chunks already uploaded"),
+                },
+                false,
+            ),
+            _ if view.stalled => ("Stalled — retrying…".to_string(), false),
+            _ => (format!("Uploading {} of {n} files", (done_n + failed_n + 1).min(n)), false),
+        }
+    };
+    ui.set_prog_status(status.into());
+    ui.set_prog_dots(dots);
+    ui.set_ask_retry(s.ask_retry as i32);
+
+    // 100 % only once the server has confirmed the whole batch
+    let frac = if total > 0 { sent as f64 / total as f64 } else { 0.0 };
+    let pct = if finishing { 100 } else { ((frac * 100.0).floor() as u32).min(99) };
+    ui.set_prog_frac(if finishing { 1.0 } else { frac.min(0.995) as f32 });
+    ui.set_prog_pct(format!("{pct}%").into());
+    ui.set_prog_sent(short_size(sent).into());
+    ui.set_prog_of(format!("of {}", short_size(total)).into());
+    let mbs = view.speed_bps.map(|b| b / (1024.0 * 1024.0));
+    let left = view.left_s.map(left_text);
+    let (left_t, speed_t) = if finishing {
+        (String::new(), "creating the links…".to_string())
+    } else if asking {
+        (String::new(), String::new())
+    } else {
+        match (&left, mbs) {
+            (Some(l), Some(m)) => (l.clone(), format!("· {}", fmt_speed_mbs(m))),
+            (None, Some(m)) => (String::new(), fmt_speed_mbs(m)),
+            _ => (String::new(), "measuring speed…".to_string()),
+        }
+    };
+    ui.set_prog_left(left_t.into());
+    ui.set_prog_speed(speed_t.into());
+    ui.set_prog_te(format!("Elapsed {}", elapsed_text(view.active_s)).into());
+    ui.set_prog_mbps(view.avg_bps.map_or("avg --".to_string(), |a| format!("avg {}", fmt_speed_mbs(a / (1024.0 * 1024.0)))).into());
+    ui.set_prog_avg(mbs.map_or("-- Mbps".to_string(), fmt_speed_mbps).into());
+    let light = ui.global::<crate::Palette>().get_light();
+    if matches!(s.status, RunStatus::Reconnecting | RunStatus::Busy) {
+        ui.set_prog_color(slint::Color::from_rgb_u8(0xe1, 0x70, 0x55));
+    } else if s.resumed_flash {
+        ui.set_prog_color(slint::Color::from_rgb_u8(0xa2, 0x9b, 0xfe));
+    } else if let Some(m) = mbs.filter(|_| !idle && !finishing) {
+        crate::set_anim_speed(0.08 + (3.2 - 0.08) * speed_factor(m * 8.0));
+        ui.set_prog_color(speed_color(m, light));
+    }
+
+    // the list: failed files on top, done files folded, the files being sent, the next few waiting, the rest folded
+    let name = |i: usize| names.get(i).cloned().unwrap_or_default();
+    let mut rows: Vec<FileProgressRow> = Vec::new();
+    let reasons = with_state(|st| st.run.as_ref().map(|r| r.failure_reasons()).unwrap_or_default());
+    for (i, (phase, _, _)) in s.files.iter().enumerate() {
+        if matches!(phase, Phase::Failed) {
+            let reason = reasons.get(&i).cloned().unwrap_or_default();
+            rows.push(file_row(&name(i), 4, 1.0, "failed".into(), &reason));
+        }
+    }
+    if done_n > 0 {
+        rows.push(fold_row(format!("✓ {done_n} file{} done · {}", if done_n == 1 { "" } else { "s" }, short_size(done_bytes)), 1, show_done));
+        if show_done {
+            for (i, (phase, _, size)) in s.files.iter().enumerate() {
+                if matches!(phase, Phase::Done) {
+                    rows.push(file_row(&name(i), 3, 1.0, format!("done · {}", short_size(*size)), ""));
+                }
+            }
+        }
+    }
+    for (i, (phase, bytes, size)) in s.files.iter().enumerate() {
+        if matches!(phase, Phase::Active) {
+            if processing(phase, *bytes, *size) {
+                rows.push(file_row(&name(i), 2, 1.0, "processing".into(), ""));
+            } else {
+                let p = if *size > 0 { *bytes as f32 / *size as f32 } else { 0.0 };
+                rows.push(file_row(&name(i), 1, p, format!("{} / {}", short_size(*bytes), short_size(*size)), ""));
+            }
+        }
+    }
+    let waiting: Vec<usize> = s.files.iter().enumerate().filter(|(_, f)| matches!(f.0, Phase::Waiting)).map(|(i, _)| i).collect();
+    let mut shown = if show_waiting { waiting.len() } else { WAITING_SHOWN.min(waiting.len()) };
+    // folding a single line saves nothing
+    if waiting.len() == shown + 1 {
+        shown += 1;
+    }
+    for &i in &waiting[..shown] {
+        rows.push(file_row(&name(i), 0, 0.0, format!("waiting · {}", short_size(s.files[i].2)), ""));
+    }
+    if shown < waiting.len() {
+        let rest: u64 = waiting[shown..].iter().map(|&i| s.files[i].2).sum();
+        rows.push(fold_row(format!("+ {} more waiting · {}", waiting.len() - shown, short_size(rest)), 2, false));
+    } else if show_waiting && waiting.len() > WAITING_SHOWN + 1 {
+        rows.push(fold_row(format!("all {} waiting files shown", waiting.len()), 2, true));
+    }
+    // same shape: change only the rows that differ (keeps the list's scroll position and avoids rebuilding it)
+    let model = ui.get_per_file();
+    match model.as_any().downcast_ref::<VecModel<FileProgressRow>>() {
+        Some(vm) if vm.row_count() == rows.len() => {
+            for (i, r) in rows.into_iter().enumerate() {
+                if vm.row_data(i).as_ref() != Some(&r) {
+                    vm.set_row_data(i, r);
+                }
+            }
+        }
+        _ => ui.set_per_file(ModelRc::new(VecModel::from(rows))),
+    }
+
+    let title = if asking {
+        format!("{} – naTiVeFS", ui.get_prog_status())
+    } else {
+        match &left {
+            Some(l) if !finishing => format!("{pct}% – {} – naTiVeFS", l.trim_start_matches('~')),
+            _ => format!("{pct}% – naTiVeFS"),
+        }
+    };
+    ui.set_title_text(title.into());
+    if let Some(plan) = s.plan {
+        if shared.config.lock().unwrap().chunk_auto {
+            ui.set_chunk_auto_text(plan.describe().into());
+        }
+    }
+}
+
+/// "show" / "hide" of a folded group (1 = done files, 2 = waiting files).
+pub fn fold_clicked(ui: &MainWindow, shared: &Arc<Shared>, fold: i32) {
+    with_state(|s| {
+        if let Some(b) = s.batch.as_mut() {
+            match fold {
+                1 => b.show_done = !b.show_done,
+                2 => b.show_waiting = !b.show_waiting,
+                _ => {}
+            }
+        }
+    });
+    if let Some(run) = with_state(|s| s.run.clone()) {
+        render(&ui.as_weak(), shared, &run);
+    }
+}
+
+/// "Retry failed" (true) / "Finish without them" (false).
+pub fn retry_answer(ui: &MainWindow, shared: &Arc<Shared>, retry: bool) {
+    if let Some(run) = with_state(|s| s.run.clone()) {
+        run.answer_retry(retry);
+        // a retry: the next tick shows the files sending again (rendering now would briefly show "Finishing…",
+        // as the engine has not put them back in the queue yet)
+        if !retry {
+            render(&ui.as_weak(), shared, &run);
+        }
+    }
+}
+
 fn finish(ui: &MainWindow, shared: &Arc<Shared>, report: RunReport) {
     with_state(|s| {
         s.timer = None;
         s.run = None;
+        s.batch = None;
     });
+    ui.set_batch_mode(false);
+    ui.set_ask_retry(0);
     notify_if_away(ui, shared, &report);
     if let Some(run) = shared.active_run.lock().unwrap().take() {
         let ids = run.upload_ids();

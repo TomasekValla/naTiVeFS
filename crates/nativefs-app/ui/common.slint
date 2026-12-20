@@ -60,13 +60,20 @@ export struct QueueRow {
     ai: int,
 }
 
-// Per-file progress row of a multi-file upload (`.per-file-row`).
+// One line of the file list of a multi-file upload (the web's 10b-batch-progress.js).
 export struct FileProgressRow {
+    // 0 = a file, 1 = a folded group ("4 files done", "+ 6 more waiting") with a show / hide button
+    kind: int,
     name: string,
-    pct: float,
-    // 0 = waiting, 1 = active, 2 = done, 3 = failed
+    // 0 = waiting, 1 = sending, 2 = processing on the server, 3 = done, 4 = failed
     state: int,
+    pct: float,
     status: string,
+    // failed: why (second line)
+    reason: string,
+    // folded group: 1 = done files, 2 = waiting files; open = its files are listed
+    fold: int,
+    open: bool,
 }
 
 // One file of a batch result (`.batch-file-link`).

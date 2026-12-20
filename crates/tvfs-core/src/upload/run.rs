@@ -3,7 +3,7 @@
 //! ETA / average like the web's progress box, pause and cancel.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -100,6 +100,13 @@ impl FileProgress {
     pub fn bytes(&self) -> u64 {
         (self.done.load(Ordering::Relaxed) + self.inflight.load(Ordering::Relaxed)).min(self.size)
     }
+
+    /// Back to waiting, for a retry of a failed file (a chunked file may resume what the server kept).
+    pub(crate) fn reset(&self) {
+        self.done.store(0, Ordering::Relaxed);
+        self.inflight.store(0, Ordering::Relaxed);
+        self.set_phase(Phase::Waiting);
+    }
 }
 
 /// What the progress header says (besides "Uploading...").
@@ -152,6 +159,8 @@ pub struct Snapshot {
     pub plan: Option<ChunkPlan>,
     /// Index of the newest file that has started (for "Uploading file i/n").
     pub current_file: usize,
+    /// Files of a batch failed and the run waits for `Run::answer_retry` (0 = not waiting).
+    pub ask_retry: u32,
 }
 
 pub struct Run {
@@ -172,6 +181,11 @@ pub struct Run {
     pub(crate) upload_ids: Mutex<HashSet<String>>,
     /// Resume keys being uploaded right now (hide them from the NOT FINISHED cards).
     pub(crate) active_keys: Mutex<HashSet<String>>,
+    /// Before a batch with failed files is closed, ask whether to send them again (only callers that answer).
+    retry_prompt: AtomicBool,
+    retry_wait: Mutex<Option<(u32, tokio::sync::oneshot::Sender<bool>)>>,
+    /// Why each failed file failed (by file index), for the UI's file list.
+    failures: Mutex<std::collections::HashMap<usize, String>>,
 }
 
 impl Run {
@@ -214,6 +228,9 @@ impl Run {
             current_file: AtomicU32::new(0),
             upload_ids: Mutex::new(HashSet::new()),
             active_keys: Mutex::new(HashSet::new()),
+            retry_prompt: AtomicBool::new(false),
+            retry_wait: Mutex::new(None),
+            failures: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -263,6 +280,51 @@ impl Run {
         if matches!(st.0, RunStatus::Resuming { .. }) {
             st.0 = RunStatus::Uploading;
         }
+    }
+
+    /// The caller shows a "Retry failed / Finish without them" choice and calls `answer_retry`. Without this a
+    /// batch with failed files is closed at once (the CLI and the TUI never wait for an answer).
+    pub fn enable_retry_prompt(&self) {
+        self.retry_prompt.store(true, Ordering::Relaxed);
+    }
+
+    /// The answer to `Snapshot::ask_retry`: true sends the failed files again, false closes the batch without them.
+    pub fn answer_retry(&self, retry: bool) {
+        if let Some((_, tx)) = self.retry_wait.lock().unwrap().take() {
+            let _ = tx.send(retry);
+        }
+    }
+
+    /// Waits for the answer (false after a kill or without a prompt).
+    pub(crate) async fn ask_retry(&self, failed: u32) -> bool {
+        if !self.retry_prompt.load(Ordering::Relaxed) || self.control.is_cancelled() {
+            return false;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self.retry_wait.lock().unwrap() = Some((failed, tx));
+        let token = self.control.token();
+        let answer = tokio::select! {
+            r = rx => r.unwrap_or(false),
+            _ = token.cancelled() => false,
+        };
+        self.retry_wait.lock().unwrap().take();
+        answer
+    }
+
+    /// Why the failed files failed, by file index.
+    pub fn failure_reasons(&self) -> std::collections::HashMap<usize, String> {
+        self.failures.lock().unwrap().clone()
+    }
+
+    pub(crate) fn file_failed(&self, idx: usize, why: &str) {
+        self.files[idx].set_phase(Phase::Failed);
+        self.failures.lock().unwrap().insert(idx, why.to_owned());
+    }
+
+    /// A failed file goes back to waiting for a retry.
+    pub(crate) fn file_reset(&self, idx: usize) {
+        self.files[idx].reset();
+        self.failures.lock().unwrap().remove(&idx);
     }
 
     pub(crate) fn file_started(&self, idx: usize) {
@@ -358,6 +420,7 @@ impl Run {
             cancelled: self.control.is_cancelled(),
             plan: *self.plan.lock().unwrap(),
             current_file: self.current_file.load(Ordering::Relaxed) as usize,
+            ask_retry: self.retry_wait.lock().unwrap().as_ref().map_or(0, |(n, _)| *n),
         }
     }
 }

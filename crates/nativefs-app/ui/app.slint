@@ -622,8 +622,16 @@ export component MainWindow inherits Window {
     in property <string> prog-avg;
     in property <color> prog-color: Palette.dot-good;
     in property <[FileProgressRow]> per-file;
-    // index of the file being uploaded in `per-file` (-1 = none): the list scrolls to keep it in view
-    in property <int> pf-active: -1;
+    // a multi-file upload: one overall block (bytes of the batch, time left, one speed) and a short list
+    in property <bool> batch-mode: false;
+    in property <string> prog-sent;
+    in property <string> prog-of;
+    in property <string> prog-left;
+    in property <string> prog-speed;
+    // files of the batch failed: "Retry failed (n)" / "Finish without them" (0 = not asking)
+    in property <int> ask-retry: 0;
+    callback pf-fold(int);
+    callback retry-answer(bool);
     // "Upload Performance" card
     in property <bool> stats-visible;
     in property <string> stats-elapsed;
@@ -1929,101 +1937,158 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            // `.progress-container`
+                            // `.progress-container` (a batch: `.batch-mode`)
                             if root.uploading : VerticalLayout {
-                                spacing: 8px;
+                                spacing: root.batch-mode ? 9px : 8px;
                                 HorizontalLayout {
                                     Text {
                                         horizontal-stretch: 1;
                                         text: root.prog-status + (root.prog-dots ? "..." : "");
-                                        font-size: 12.8px;
-                                        font-weight: 600;
-                                        color: Palette.text;
+                                        font-size: root.batch-mode ? 13.76px : 12.8px;
+                                        font-weight: root.batch-mode ? 700 : 600;
+                                        color: root.ask-retry > 0 ? Palette.bad : Palette.text;
                                         overflow: elide;
+                                        vertical-alignment: bottom;
                                     }
-                                    Text { text: root.prog-pct; font-size: 12.8px; font-weight: 600; color: Palette.text; }
+                                    Text {
+                                        text: root.prog-pct;
+                                        font-size: root.batch-mode ? 20.8px : 12.8px;
+                                        font-weight: root.batch-mode ? 800 : 600;
+                                        color: Palette.text;
+                                        vertical-alignment: bottom;
+                                    }
                                 }
                                 Rectangle {
-                                    height: 6px;
-                                    border-radius: 3px;
+                                    height: root.batch-mode ? 8px : 6px;
+                                    border-radius: self.height / 2;
                                     background: Palette.border;
                                     Rectangle {
                                         x: 0px;
                                         width: max(0px, min(1.0, root.prog-frac) * parent.width);
                                         height: parent.height;
-                                        border-radius: 3px;
+                                        border-radius: parent.border-radius;
                                         background: root.prog-color;
                                         drop-shadow-color: root.prog-color;
                                         drop-shadow-blur: 10px;
                                         animate width { duration: 200ms; easing: ease-out; }
                                     }
                                 }
-                                HorizontalLayout {
+                                if !root.batch-mode : HorizontalLayout {
                                     Text { horizontal-stretch: 1; text: root.prog-size; font-size: 12px; color: Palette.dim; }
                                     Text { text: root.prog-eta; font-size: 12px; color: Palette.dim; }
                                 }
+                                // "73 MB of 198 MB" ... "~1 min left · 2.1 MB/s"
+                                if root.batch-mode : HorizontalLayout {
+                                    spacing: 4px;
+                                    Text { text: root.prog-sent; font-size: 13.76px; font-weight: 700; color: Palette.text; vertical-alignment: bottom; }
+                                    Text { horizontal-stretch: 1; text: root.prog-of; font-size: 13.76px; color: Palette.dim; overflow: elide; vertical-alignment: bottom; }
+                                    Text { text: root.prog-left; font-size: 13.76px; font-weight: 700; color: Palette.text; vertical-alignment: bottom; }
+                                    Text { text: root.prog-speed; font-size: 13.76px; color: Palette.dim; vertical-alignment: bottom; }
+                                }
                                 HorizontalLayout {
                                     padding-top: 2px;
-                                    Text { horizontal-stretch: 1; text: root.prog-te; font-size: 12px; color: Palette.dim; }
-                                    Text { text: root.prog-mbps + " • " + root.prog-avg; font-size: 12px; color: Palette.dim; }
+                                    opacity: root.batch-mode ? 0.85 : 1;
+                                    Text { horizontal-stretch: 1; text: root.prog-te; font-size: root.batch-mode ? 11.52px : 12px; color: Palette.dim; }
+                                    Text { text: root.prog-mbps + " • " + root.prog-avg; font-size: root.batch-mode ? 11.52px : 12px; color: Palette.dim; }
                                 }
-                                // a long batch scrolls inside about 8 rows and follows the file being uploaded
-                                // (like the web); the user's own scrolling pauses the following for 4 s
-                                if root.per-file.length > 1 : pf-list := VerticalLayout {
-                                    padding-top: 4px;
-                                    property <int> active: root.pf-active;
-                                    property <duration> user-t: -10s;
-                                    property <duration> glide: 0ms;
-                                    changed active => {
-                                        if (self.active >= 0 && animation-tick() - self.user-t > 4s) {
-                                            self.glide = 260ms;
-                                            pf-fl.content-y = -clamp((self.active - 2) * 20px, 0px, max(0px, pf-fl.content-height - pf-fl.height));
-                                        }
-                                    }
-                                    Timer {
-                                        interval: 300ms;
-                                        running: pf-list.glide > 0ms;
-                                        triggered => { pf-list.glide = 0ms; }
-                                    }
+                                if root.per-file.length > 0 : VerticalLayout {
+                                    padding-top: 6px;
                                     pf-box := Rectangle {
-                                        height: min(pf-fl.content-height, 152px);
-                                        property <bool> scrolls: pf-fl.content-height > self.height + 1px;
+                                        height: min(pf-lay.preferred-height, 196px);
+                                        property <bool> scrolls: pf-lay.preferred-height > self.height + 1px;
                                         pf-fl := Flickable {
-                                            width: pf-box.width - (pf-box.scrolls ? 8px : 0px);
-                                            content-height: root.per-file.length * 20px - 6px;
-                                            animate content-y { duration: pf-list.glide; easing: ease-out; }
-                                            flicked => { pf-list.glide = 0ms; pf-list.user-t = animation-tick(); }
-                                            for pf[i] in root.per-file : HorizontalLayout {
-                                                property <length> top: i * 20px + pf-fl.content-y;
-                                                y: i * 20px;
-                                                width: pf-fl.width;
-                                                height: 14px;
-                                                spacing: 8px;
-                                                // soft edges where more rows are hidden above / below
-                                                opacity: min(pf-fl.content-y < -1px ? clamp((self.top + 7px) / 18px, 0.12, 1) : 1, pf-fl.content-y > pf-fl.height - pf-fl.content-height + 1px ? clamp((pf-fl.height - self.top - 7px) / 18px, 0.12, 1) : 1);
-                                                Text { width: 100px; text: pf.name; font-size: 11.2px; color: Palette.dim; overflow: elide; vertical-alignment: center; }
-                                                Rectangle {
-                                                    horizontal-stretch: 1;
-                                                    Rectangle {
-                                                        y: (parent.height - self.height) / 2;
-                                                        height: 4px;
-                                                        border-radius: 2px;
-                                                        background: Palette.border;
-                                                        clip: true;
+                                            // room for the scrollbar is always kept: a width that follows `scrolls` would loop (wrapped reasons)
+                                            width: pf-box.width - 8px;
+                                            content-height: pf-lay.preferred-height;
+                                            pf-lay := VerticalLayout {
+                                                spacing: 7px;
+                                                for pf in root.per-file : VerticalLayout {
+                                                    spacing: 2px;
+                                                    HorizontalLayout {
+                                                        height: 16px;
+                                                        spacing: 8px;
+                                                        // a folded group: "✓ 4 files done · 30 MB" ... show
+                                                        Text {
+                                                            visible: pf.kind == 1;
+                                                            width: pf.kind == 1 ? self.preferred-width : 0px;
+                                                            horizontal-stretch: pf.kind == 1 ? 1 : 0;
+                                                            text: pf.name;
+                                                            font-size: 11.2px;
+                                                            color: Palette.dim;
+                                                            vertical-alignment: center;
+                                                        }
                                                         Rectangle {
-                                                            x: 0px;
-                                                            width: (pf.state == 2 ? 1.0 : (pf.state == 0 ? 0.0 : pf.pct)) * parent.width;
-                                                            height: parent.height;
-                                                            border-radius: 2px;
-                                                            background: pf.state == 2 ? Palette.dot-good : (pf.state == 3 ? Palette.bad : (pf.state == 1 ? Palette.warn : Palette.border));
-                                                            animate width { duration: 200ms; easing: ease-out; }
+                                                            visible: pf.kind == 1;
+                                                            width: pf.kind == 1 ? fold-t.preferred-width + 6px : 0px;
+                                                            fold-t := Text {
+                                                                text: pf.open ? "hide" : "show";
+                                                                font-size: 10.56px;
+                                                                color: fold-ta.has-hover ? Palette.text : Palette.dim;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            Rectangle { y: parent.height / 2 + 6px; x: 3px; width: fold-t.preferred-width; height: 1px; background: fold-t.color; opacity: 0.7; }
+                                                            fold-ta := TouchArea {
+                                                                enabled: pf.kind == 1;
+                                                                mouse-cursor: MouseCursor.pointer;
+                                                                clicked => { root.pf-fold(pf.fold); }
+                                                            }
+                                                        }
+                                                        // a file: name, bar, "12.4 / 31 MB"
+                                                        Text {
+                                                            visible: pf.kind == 0;
+                                                            width: pf.kind == 0 ? max(70px, (pf-fl.width - 16px) * 0.34) : 0px;
+                                                            text: pf.name;
+                                                            font-size: 11.2px;
+                                                            color: pf.state == 4 ? Palette.bad : Palette.dim;
+                                                            opacity: pf.state == 0 || pf.state == 3 ? 0.75 : 1;
+                                                            overflow: elide;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Rectangle {
+                                                            visible: pf.kind == 0;
+                                                            horizontal-stretch: pf.kind == 0 ? 1 : 0;
+                                                            max-width: pf.kind == 0 ? 100000px : 0px;
+                                                            Rectangle {
+                                                                y: (parent.height - self.height) / 2;
+                                                                height: 4px;
+                                                                border-radius: 2px;
+                                                                background: Palette.border;
+                                                                clip: true;
+                                                                Rectangle {
+                                                                    x: 0px;
+                                                                    width: (pf.state >= 2 ? 1.0 : (pf.state == 0 ? 0.0 : pf.pct)) * parent.width;
+                                                                    height: parent.height;
+                                                                    border-radius: 2px;
+                                                                    background: pf.state == 3 ? Palette.dot-good : (pf.state == 4 ? Palette.bad : Palette.warn);
+                                                                    // processing on the server: a slow pulse
+                                                                    opacity: pf.state == 2 ? 0.3 + 0.55 * abs(2 * mod(animation-tick() / 1ms, 1200) / 1200 - 1) : 1;
+                                                                    animate width { duration: 200ms; easing: ease-out; }
+                                                                }
+                                                            }
+                                                        }
+                                                        Text {
+                                                            visible: pf.kind == 0;
+                                                            width: pf.kind == 0 ? max(78px, self.preferred-width) : 0px;
+                                                            text: pf.status;
+                                                            font-size: 9.92px;
+                                                            color: pf.state == 4 ? Palette.bad : Palette.dim;
+                                                            horizontal-alignment: right;
+                                                            vertical-alignment: center;
                                                         }
                                                     }
+                                                    Text {
+                                                        visible: pf.reason != "";
+                                                        height: pf.reason != "" ? self.preferred-height : 0px;
+                                                        text: pf.reason;
+                                                        font-size: 10.56px;
+                                                        color: Palette.bad;
+                                                        opacity: 0.85;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
-                                                Text { width: 40px; text: pf.status; font-size: 9.92px; color: Palette.dim; horizontal-alignment: right; vertical-alignment: center; }
                                             }
                                         }
-                                        // thin scrollbar, so it is clear that more files are below
+                                        // thin scrollbar when the open groups make the list long
                                         if pf-box.scrolls : Rectangle {
                                             x: pf-box.width - 4px;
                                             width: 4px;
@@ -2031,6 +2096,38 @@ export component MainWindow inherits Window {
                                             y: (pf-box.height - self.height) * (-pf-fl.content-y / max(1px, pf-fl.content-height - pf-fl.height));
                                             border-radius: 2px;
                                             background: #8c8ca073;
+                                        }
+                                    }
+                                }
+                                // `.bp-retry`: some files failed, the batch is still open
+                                if root.ask-retry > 0 : VerticalLayout {
+                                    spacing: 8px;
+                                    padding-top: 4px;
+                                    Text {
+                                        text: root.ask-retry == 1 ? "Send it again, or finish the batch without it?" : "Send them again, or finish the batch without them?";
+                                        font-size: 12.48px;
+                                        color: Palette.bad;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Palette.bad;
+                                            background: rt-ta.has-hover ? #ffffff14 : transparent;
+                                            Text { text: "Retry failed (" + root.ask-retry + ")"; font-size: 12.48px; font-weight: 700; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                                            rt-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.retry-answer(true); } }
+                                        }
+                                        Rectangle {
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Palette.border;
+                                            background: sk-ta.has-hover ? #ffffff14 : transparent;
+                                            Text { text: "Finish without them"; font-size: 12.48px; font-weight: 700; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                                            sk-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.retry-answer(false); } }
                                         }
                                     }
                                 }
