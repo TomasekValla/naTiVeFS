@@ -9,6 +9,9 @@ use tvfs_core::fmt::{fmt_bytes, fmt_speed_mbs, fmt_time};
 use tvfs_core::upload::{Phase, RunStatus};
 
 use super::app::*;
+use super::dl::DlPhase;
+use crate::download::{speed_text, Choice, FileState};
+use tvfs_core::upload::clock::{elapsed_text, left_text};
 use super::picker::Kind;
 use crate::expiry;
 
@@ -110,6 +113,7 @@ pub fn draw(app: &mut App, f: &mut Frame) {
         Screen::Recent => draw_recent(app, f, body),
         Screen::Settings => draw_settings(app, f, body),
         Screen::SystemPick => draw_system_pick(app, f, body),
+        Screen::Download => draw_download(app, f, body),
     }
     draw_footer(app, f, foot);
     if let Some((text, _, bad)) = &app.toast {
@@ -204,8 +208,8 @@ fn draw_status(app: &App, f: &mut Frame, r: Rect) {
 
 fn draw_footer(app: &App, f: &mut Frame, r: Rect) {
     let hints: &[(&str, &str)] = match app.screen {
-        Screen::Login => &[("Tab", "switch field"), ("Enter", "log in"), ("Esc", "quit")],
-        Screen::Menu => &[("↑↓", "move"), ("Enter", "open"), ("u r s l q", "shortcuts")],
+        Screen::Login => &[("Tab", "switch field"), ("Enter", "log in"), ("^D", "download a link, no login"), ("Esc", "quit")],
+        Screen::Menu => &[("↑↓", "move"), ("Enter", "open"), ("u r d s l q", "shortcuts")],
         Screen::Picker => &[("type", "filter"), ("Space", "select"), ("Enter", "open"), ("Tab", "continue"), ("^O", "system dialog"), ("Esc/←", "back")],
         Screen::Options => &[("←→", "change"), ("↑↓", "row"), ("Enter", "start upload"), ("Esc/⌫", "back")],
         Screen::Uploading => &[("p", "pause"), ("c", "cancel")],
@@ -213,6 +217,13 @@ fn draw_footer(app: &App, f: &mut Frame, r: Rect) {
         Screen::Recent => &[("↑↓", "move"), ("Enter", "copy"), ("l/s", "plain/styled"), ("o", "open"), ("r", "refresh"), ("d", "delete"), ("Esc/←", "back")],
         Screen::Settings => &[("↑↓", "move"), ("Enter/←→", "change"), ("Esc/⌫", "back")],
         Screen::SystemPick => &[("Enter", "choose files"), ("f", "choose a folder"), ("t", "terminal browser"), ("Esc/←", "back")],
+        Screen::Download => match app.dl.phase {
+            DlPhase::Link => &[("type/paste", "the link"), ("Enter", "open it"), ("^U", "clear"), ("Esc", "back")],
+            DlPhase::Resolving => &[("Esc", "stop")],
+            DlPhase::Choose => &[("↑↓", "move"), ("Enter", "download"), ("a", "all"), ("z", "ZIP"), ("Esc/←", "another link")],
+            DlPhase::Running => &[("c", "cancel")],
+            DlPhase::Done => &[("o", "open the folder"), ("n", "another link"), ("Esc", "back")],
+        },
     };
     let t = &app.theme;
     if let (Screen::Recent, Some((_, name))) = (app.screen, &app.recent.pending_delete) {
@@ -687,4 +698,214 @@ fn draw_settings(app: &mut App, f: &mut Frame, body: Rect) {
         f.render_widget(Paragraph::new(line).style(if sel { Style::new().bg(t.sel_bg) } else { Style::new() }), rect);
         app.hits.push((rect, Hit::Setting(i)));
     }
+}
+
+// ── downloader ───────────────────────────────────────────────────────────────
+
+fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
+    let t = app.theme.clone();
+    let r = centered(body, 96, body.height);
+    let title = match app.dl.phase {
+        DlPhase::Link | DlPhase::Resolving => "Download from a link".to_owned(),
+        DlPhase::Choose => app.dl.plan.as_ref().map(|p| format!("What to download: {}", p.what)).unwrap_or_default(),
+        DlPhase::Running => "Downloading".to_owned(),
+        DlPhase::Done => match app.dl.snapshot() {
+            Some(s) if s.cancelled => "Download cancelled".to_owned(),
+            Some(s) if s.count(FileState::Done) == s.files.len() => "Download complete".to_owned(),
+            Some(s) if s.count(FileState::Done) == 0 => "Download failed".to_owned(),
+            _ => "Downloaded (some files failed)".to_owned(),
+        },
+    };
+    f.render_widget(panel(app, &title), r);
+    let inner = Rect::new(r.x + 3, r.y + 2, r.width.saturating_sub(6), r.height.saturating_sub(3));
+    let w = inner.width as usize;
+    let dir_text = std::path::absolute(&app.dl.dir).unwrap_or_else(|_| app.dl.dir.clone()).display().to_string();
+    match app.dl.phase {
+        DlPhase::Link | DlPhase::Resolving => {
+            let mut lines = vec![
+                Line::styled("Paste a TVFS link: a file, a batch page, a player or reader page, or a Users Only share.", Style::new().fg(t.dim)),
+                Line::raw(""),
+                Line::styled("Link", Style::new().fg(t.accent2)),
+            ];
+            let shown = app.dl.link.clone();
+            let room = w.saturating_sub(4);
+            // the end of a long link stays in view, like a text field
+            let shown = if shown.chars().count() > room { format!("…{}", shown.chars().rev().take(room.saturating_sub(1)).collect::<Vec<_>>().into_iter().rev().collect::<String>()) } else { shown };
+            let cursor = if app.dl.phase == DlPhase::Link { "▏" } else { "" };
+            lines.push(Line::from(vec![Span::styled("› ", Style::new().fg(t.accent2)), Span::styled(format!("{shown}{cursor}"), Style::new().fg(t.text))]));
+            lines.push(Line::raw(""));
+            if app.dl.phase == DlPhase::Resolving {
+                lines.push(Line::styled(format!("{} Reading the link…", spinner(app)), Style::new().fg(t.accent)));
+            } else if let Some(e) = &app.dl.error {
+                for part in wrap(e, w) {
+                    lines.push(Line::styled(part, Style::new().fg(t.bad)));
+                }
+            } else {
+                lines.push(Line::styled(if app.user.is_some() { "Public links and your TVFS Users Only shares." } else { "No login needed for public links." }, Style::new().fg(t.dim)));
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![Span::styled("Saves to  ", Style::new().fg(t.dim)), Span::styled(fit(&dir_text, w.saturating_sub(10)), Style::new().fg(t.text))]));
+            f.render_widget(Paragraph::new(lines), inner);
+        }
+        DlPhase::Choose => {
+            let rows = app.dl.rows();
+            let head = vec![
+                Line::from(vec![Span::styled("Saves to  ", Style::new().fg(t.dim)), Span::styled(fit(&dir_text, w.saturating_sub(10)), Style::new().fg(t.text))]),
+                Line::raw(""),
+            ];
+            f.render_widget(Paragraph::new(head), inner);
+            let list = Rect::new(inner.x, inner.y + 2, inner.width, inner.height.saturating_sub(2));
+            let h = list.height as usize;
+            let first = app.dl.row.saturating_sub(h.saturating_sub(1));
+            let files_start = rows.iter().position(|r| matches!(r.choice, Choice::One(_))).unwrap_or(0);
+            for (i, row) in rows.iter().enumerate().skip(first).take(h) {
+                let y = list.y + (i - first) as u16;
+                let rect = Rect::new(list.x, y, list.width, 1);
+                let sel = app.dl.row == i;
+                let base = if sel { Style::new().bg(t.sel_bg).fg(t.text).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.text) };
+                let (icon, icon_col) = match row.choice {
+                    Choice::All => ("⇊ ", t.accent),
+                    Choice::Zip => ("▣ ", t.accent2),
+                    Choice::One(n) => (if n + files_start == i { "· " } else { "· " }, t.dim),
+                };
+                let num = match row.choice {
+                    Choice::One(n) => format!("{:>3}  ", n + 1),
+                    _ => String::new(),
+                };
+                let detail_w = 22.min(w / 3);
+                // marker (3) + icon (2) + number + label + space + detail = the row's width
+                let label_w = w.saturating_sub(5 + num.len() + 1 + detail_w);
+                let line = Line::from(vec![
+                    Span::styled(if sel { " ▸ " } else { "   " }, Style::new().fg(t.accent2)),
+                    Span::styled(icon, Style::new().fg(icon_col)),
+                    Span::styled(num, Style::new().fg(t.dim)),
+                    Span::styled(pad_right(&fit(&row.label, label_w), label_w), base),
+                    Span::styled(format!(" {:>dw$}", fit(&row.detail, detail_w), dw = detail_w), Style::new().fg(t.dim)),
+                ]);
+                f.render_widget(Paragraph::new(line).style(if sel { Style::new().bg(t.sel_bg) } else { Style::new() }), rect);
+                app.hits.push((rect, Hit::DlRow(i)));
+            }
+        }
+        DlPhase::Running | DlPhase::Done => {
+            let Some(s) = app.dl.snapshot() else { return };
+            let v = app.dl.view;
+            let (done, total) = s.bytes();
+            let frac = if app.dl.phase == DlPhase::Done && s.count(FileState::Done) == s.files.len() { 1.0 } else if total > 0 { (done as f64 / total as f64).min(0.999) } else { 0.0 };
+            let mut lines: Vec<Line> = Vec::new();
+            if app.dl.phase == DlPhase::Running {
+                let status = if s.packing {
+                    format!("{} The server is packing the ZIP…", spinner(app))
+                } else if v.is_some_and(|v| v.stalled) {
+                    format!("{} Waiting for data…", spinner(app))
+                } else {
+                    format!("{} Downloading {} of {} file(s)", spinner(app), (s.count(FileState::Done) + 1).min(s.files.len()), s.files.len())
+                };
+                lines.push(Line::styled(status, Style::new().fg(t.accent).add_modifier(Modifier::BOLD)));
+            } else {
+                let ok = s.count(FileState::Done);
+                let bytes: u64 = s.files.iter().filter(|f| f.state == FileState::Done).map(|f| f.done).sum();
+                let avg = v.map(|v| bytes as f64 / v.active_s.max(0.001)).unwrap_or(0.0);
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{ok} of {} file(s)", s.files.len()), Style::new().fg(if ok == s.files.len() { t.good } else { t.warn }).add_modifier(Modifier::BOLD)),
+                    Span::styled(format!("  ·  {} in {}  ·  average ", fmt_bytes(bytes), elapsed_text(app.dl.elapsed)), Style::new().fg(t.dim)),
+                    Span::styled(speed_text(avg), Style::new().fg(t.accent2)),
+                ]));
+            }
+            lines.push(Line::raw(""));
+            lines.push(progress_bar(app, w, frac, false));
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{:>5.1}%", frac * 100.0), Style::new().fg(t.text).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("   {} / {}", fmt_bytes(done), fmt_bytes(total)), Style::new().fg(t.text)),
+            ]));
+            let dash = "–".to_owned();
+            let cell = |label: &str, value: String, color| vec![Span::styled(format!("{label:<8}"), Style::new().fg(t.dim)), Span::styled(pad_right(&value, 26), Style::new().fg(color))];
+            let speed = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.speed_bps).map_or(dash.clone(), speed_text) } else { dash.clone() };
+            let avg = v.and_then(|v| v.avg_bps).map_or(dash.clone(), speed_text);
+            let left = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.left_s).map_or(dash.clone(), left_text) } else { "done".to_owned() };
+            let te = v.map_or(dash.clone(), |v| elapsed_text(v.active_s));
+            let mut row1 = cell("speed", speed, t.accent2);
+            row1.extend(cell("average", avg, t.text));
+            let mut row2 = cell("TE", te, t.text);
+            row2.extend(cell("left", left, t.accent));
+            if w >= 68 {
+                lines.push(Line::from(row1));
+                lines.push(Line::from(row2));
+            } else {
+                for r in [row1, row2] {
+                    lines.push(Line::from(r[..2].to_vec()));
+                    lines.push(Line::from(r[2..].to_vec()));
+                }
+            }
+            lines.push(Line::raw(""));
+            let reserve = if app.dl.phase == DlPhase::Done { 2 } else if app.dl.confirm_cancel { 2 } else { 0 };
+            let room = (inner.height as usize).saturating_sub(lines.len() + reserve);
+            let n = s.files.len();
+            let active = s.files.iter().position(|f| f.state == FileState::Active).unwrap_or_else(|| s.files.iter().rposition(|f| f.state != FileState::Waiting).unwrap_or(0));
+            let rows = room.min(n);
+            let first = if rows == 0 { 0 } else { active.saturating_sub(rows / 2).min(n - rows) };
+            let bar_w = if w >= 70 { 16 } else { 0 };
+            for fl in s.files.iter().skip(first).take(rows) {
+                let (icon, color) = match fl.state {
+                    FileState::Waiting => ("·", t.dim),
+                    FileState::Active => (spinner(app), t.accent),
+                    FileState::Done => ("✔", t.good),
+                    FileState::Failed => ("✘", t.bad),
+                };
+                let info = match fl.state {
+                    FileState::Active => format!("{} / {}", fmt_bytes(fl.done), fl.total.map(fmt_bytes).unwrap_or_else(|| "?".into())),
+                    FileState::Failed => fl.error.clone().unwrap_or_else(|| "failed".into()),
+                    _ => fl.total.map(fmt_bytes).unwrap_or_default(),
+                };
+                let info_w = 24.min(w / 3);
+                let name_w = w.saturating_sub(2 + info_w + 1 + if bar_w > 0 { bar_w + 1 } else { 0 });
+                let mut spans = vec![Span::styled(format!("{icon} "), Style::new().fg(color)), Span::styled(pad_right(&fit(&fl.name, name_w), name_w), Style::new().fg(t.text))];
+                if bar_w > 0 {
+                    let ff = match (fl.state, fl.total) {
+                        (FileState::Done, _) => 1.0,
+                        (_, Some(tt)) if tt > 0 => fl.done as f64 / tt as f64,
+                        _ => 0.0,
+                    };
+                    spans.push(Span::raw(" "));
+                    spans.extend(progress_bar(app, bar_w, ff, false).spans);
+                }
+                spans.push(Span::styled(format!(" {:>iw$}", fit(&info, info_w), iw = info_w), Style::new().fg(if fl.state == FileState::Failed { t.bad } else { t.dim })));
+                lines.push(Line::from(spans));
+            }
+            if n > first + rows && rows > 0 {
+                lines.pop();
+                lines.push(Line::styled(format!("… {} more", n - first - rows + 1), Style::new().fg(t.dim)));
+            }
+            if app.dl.phase == DlPhase::Done {
+                lines.push(Line::raw(""));
+                if let Some(e) = &app.dl.error {
+                    lines.push(Line::styled(fit(e, w), Style::new().fg(t.bad)));
+                } else {
+                    lines.push(Line::from(vec![Span::styled("Saved in  ", Style::new().fg(t.dim)), Span::styled(fit(&dir_text, w.saturating_sub(10)), Style::new().fg(t.text))]));
+                }
+            } else if app.dl.confirm_cancel {
+                lines.push(Line::raw(""));
+                lines.push(Line::styled("Cancel the download?  y / c = yes, n / Esc = keep going", Style::new().fg(t.warn).add_modifier(Modifier::BOLD)));
+            }
+            f.render_widget(Paragraph::new(lines), inner);
+        }
+    }
+}
+
+/// Plain word wrap for short messages.
+fn wrap(s: &str, w: usize) -> Vec<String> {
+    let w = w.max(10);
+    let mut out = vec![String::new()];
+    for word in s.split_whitespace() {
+        let last = out.last_mut().unwrap();
+        if !last.is_empty() && last.chars().count() + 1 + word.chars().count() > w {
+            out.push(word.to_owned());
+        } else {
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(word);
+        }
+    }
+    out
 }

@@ -262,6 +262,18 @@ pub fn parse_audio_page(html: &str, page: &str) -> Option<Content> {
     Some(Content { protected: url.contains("/api/protected/"), url, name, kind: ContentKind::Audio, page: page.to_owned(), voice_note, ai_written: None })
 }
 
+/// A video player page (`/files/players/*_video.html`): `window.TVFS_VIDEO = {"videoUrl": ...}`.
+pub fn parse_video_page(html: &str, page: &str) -> Option<Content> {
+    #[derive(serde::Deserialize)]
+    struct VideoData {
+        #[serde(rename = "videoUrl")]
+        video_url: String,
+    }
+    let url = json_after::<VideoData>(html, "window.TVFS_VIDEO =")?.video_url;
+    let name = page_title(html).map(|t| t.0).unwrap_or_else(|| last_segment(&url));
+    Some(Content { protected: url.contains("/api/protected/"), url, name, kind: ContentKind::Video, page: page.to_owned(), voice_note: false, ai_written: None })
+}
+
 /// Text between `<p class="{class}">` and `</p>` with the HTML entities undone.
 fn paragraph(html: &str, class: &str) -> String {
     let marker = format!("class=\"{class}\">");
@@ -315,6 +327,7 @@ pub async fn resolve(client: &Client, link: &Url) -> Result<Resolved> {
         ["files", "protected", "tools", _] | ["files", "players", ..] | ["files", "text", ..] if html_page => {
             let html = fetch_page(client, link).await?;
             let c = parse_audio_page(&html, page)
+                .or_else(|| parse_video_page(&html, page))
                 .or_else(|| parse_reader_page(&html, page))
                 .ok_or_else(|| not_understood("player page"))?;
             trusted_content(c, link).map(Resolved::Content)
@@ -392,6 +405,16 @@ impl ShareMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_a_video_player_page() {
+        let html = r#"<title>clip &amp; more.mp4 — TVFS Video Player</title><script>window.TVFS_VIDEO = {"videoUrl":"https://tvfs-usercontent.tomasekvalla.cz/files/videos/clip_ab12cd.mp4","size":5,"meta":{}};</script>"#;
+        let c = parse_video_page(html, "https://tvfs.tomasekvalla.cz/files/players/clip_1_video.html").unwrap();
+        assert_eq!(c.url, "https://tvfs-usercontent.tomasekvalla.cz/files/videos/clip_ab12cd.mp4");
+        assert_eq!(c.name, "clip & more.mp4");
+        assert_eq!(c.kind, ContentKind::Video);
+        assert!(parse_video_page("<title>x — TVFS Audio Player</title>", "p").is_none());
+    }
 
     #[test]
     fn hostile_pages_cannot_point_at_local_files_or_the_network() {

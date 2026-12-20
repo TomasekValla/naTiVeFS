@@ -35,6 +35,8 @@ pub enum Msg {
     PickCancelled,
     Finished(Box<Finished>, f64),
     Styled(String, Option<String>),
+    /// What a link for the downloader holds.
+    DlResolved(Result<crate::download::Plan, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub enum Screen {
     Settings,
     /// Waiting for the system file dialog (setting "Pick files with: system dialog").
     SystemPick,
+    /// Downloading from a link (no login needed for public links).
+    Download,
 }
 
 impl Screen {
@@ -68,9 +72,10 @@ pub enum Hit {
     Setting(usize),
     Expiry(usize),
     OptRow(usize),
+    DlRow(usize),
 }
 
-pub const MENU: [(&str, char); 5] = [("Upload files", 'u'), ("Recent uploads", 'r'), ("Settings", 's'), ("Log out", 'l'), ("Quit", 'q')];
+pub const MENU: [(&str, char); 6] = [("Upload files", 'u'), ("Recent uploads", 'r'), ("Download from a link", 'd'), ("Settings", 's'), ("Log out", 'l'), ("Quit", 'q')];
 pub const SETTINGS_ROWS: usize = 6;
 
 #[derive(Default)]
@@ -212,6 +217,9 @@ pub struct App {
     pub back_focus: Option<Screen>,
     /// A system file dialog is open.
     pub dialog_open: bool,
+    pub dl: super::dl::DlState,
+    /// `downloader --out <folder>`: where the downloader saves (default: the Downloads folder).
+    pub dl_default_dir: Option<PathBuf>,
     pub next_status: Option<Instant>,
     /// Files given on the command line, opened once the user is logged in.
     pending_paths: Vec<PathBuf>,
@@ -263,6 +271,8 @@ impl App {
             theme_override,
             back_focus: None,
             dialog_open: false,
+            dl: Default::default(),
+            dl_default_dir: None,
             next_status: None,
             pending_paths: Vec::new(),
             clipboard: None,
@@ -301,6 +311,9 @@ impl App {
         if self.screen == Screen::Uploading || self.login.busy || self.recent.loading {
             want(Duration::from_millis(100));
         }
+        if self.screen == Screen::Download && matches!(self.dl.phase, super::dl::DlPhase::Running | super::dl::DlPhase::Resolving) {
+            want(Duration::from_millis(150));
+        }
         if self.marquee_active {
             want(Duration::from_millis(MARQUEE_STEP_MS));
         }
@@ -315,6 +328,12 @@ impl App {
 
     pub fn on_tick(&mut self) {
         self.frame += 1;
+        if self.screen == Screen::Download {
+            self.dl_tick();
+            if self.dl.phase == super::dl::DlPhase::Resolving {
+                self.dirty = true;
+            }
+        }
         if self.screen == Screen::Uploading || self.login.busy || self.recent.loading || self.marquee_active {
             self.dirty = true;
         }
@@ -434,6 +453,7 @@ impl App {
             }
             Msg::Finished(fin, elapsed) => self.on_finished(*fin, elapsed),
             Msg::Styled(id, link) => self.on_styled(&id, link),
+            Msg::DlResolved(r) => self.dl_resolved(r),
         }
     }
 
@@ -457,6 +477,7 @@ impl App {
                 if self.login.field == 0 { self.login.user.push_str(&clean) } else { self.login.pass.push_str(&clean) }
             }
             Screen::Picker => self.picker.filter.push_str(&clean),
+            Screen::Download => self.dl_paste(&clean),
             _ => {}
         }
         self.dirty = true;
@@ -468,6 +489,8 @@ impl App {
         if ctrl && k.code == KeyCode::Char('c') {
             if self.screen == Screen::Uploading {
                 self.ask_cancel();
+            } else if self.screen == Screen::Download {
+                self.dl_ctrl_c();
             } else {
                 self.quit = true;
             }
@@ -538,11 +561,17 @@ impl App {
             Screen::Recent => self.key_recent(k),
             Screen::Settings => self.key_settings(k),
             Screen::SystemPick => self.key_system_pick(k),
+            Screen::Download => self.key_download(k),
         }
     }
 
     fn key_login(&mut self, k: KeyEvent) {
         if self.login.busy {
+            return;
+        }
+        // Ctrl+D: the downloader, which needs no login for public links
+        if k.code == KeyCode::Char('d') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            self.open_downloader(None, false);
             return;
         }
         let l = &mut self.login;
@@ -619,8 +648,9 @@ impl App {
                 self.screen = Screen::Recent;
                 self.load_recent();
             }
-            2 => self.screen = Screen::Settings,
-            3 => {
+            2 => self.open_downloader(None, false),
+            3 => self.screen = Screen::Settings,
+            4 => {
                 // the saved login is shared with the naTiVeFS app, so this signs the app out too
                 if let Err(e) = session::clear() {
                     self.toast(format!("Could not remove the saved login: {e}"), true);
@@ -1173,8 +1203,22 @@ impl App {
                 self.opts.row = i;
                 self.opts.toggle_row(i);
             }
+            Hit::DlRow(i) => self.dl_click_row(i),
         }
     }
+}
+
+/// Open a local folder in the system's file manager (the downloader's own output folder, never a server value).
+pub fn open_folder(dir: &std::path::Path) -> bool {
+    use std::process::Command;
+    let r = if cfg!(windows) {
+        Command::new("explorer").arg(dir).spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg(dir).spawn()
+    } else {
+        Command::new("xdg-open").arg(dir).spawn()
+    };
+    r.is_ok()
 }
 
 /// Open a link with the system's default handler (used when no browser is configured).

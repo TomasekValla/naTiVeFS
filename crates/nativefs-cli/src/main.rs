@@ -46,6 +46,13 @@ fn main() {
         Ok(Command::Agent(a)) => agent::run(a),
         #[cfg(feature = "tui")]
         Ok(Command::Tui { theme, paths }) => tui::run(theme, paths),
+        #[cfg(feature = "tui")]
+        Ok(Command::Downloader { theme, link, out }) => tui::run_downloader(theme, link, out),
+        #[cfg(not(feature = "tui"))]
+        Ok(Command::Downloader { .. }) => {
+            eprintln!("This build of naTiVeFS-cli has no full-screen interface (headless mini build). Download with: naTiVeFS-cli get <link>");
+            agent::EXIT_USAGE
+        }
         #[cfg(not(feature = "tui"))]
         Ok(Command::Tui { .. }) => {
             eprintln!("This build of naTiVeFS-cli has no full-screen interface (headless mini build). Commands:\n");

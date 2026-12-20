@@ -2,6 +2,7 @@
 
 mod app;
 mod desktop;
+mod dl;
 #[cfg(test)]
 mod nav_tests;
 mod picker;
@@ -41,6 +42,20 @@ impl Drop for Guard {
 }
 
 pub fn run(theme: Option<ThemeMode>, paths: Vec<std::path::PathBuf>) -> i32 {
+    run_with(theme, move |app| app.open_paths(paths))
+}
+
+/// `naTiVeFS-cli downloader [<link>]`: the downloader on its own (Esc on it quits).
+pub fn run_downloader(theme: Option<ThemeMode>, link: Option<String>, out: Option<std::path::PathBuf>) -> i32 {
+    run_with(theme, move |app| {
+        if let Some(dir) = out {
+            app.dl_default_dir = Some(dir);
+        }
+        app.open_downloader(link, true)
+    })
+}
+
+fn run_with(theme: Option<ThemeMode>, setup: impl FnOnce(&mut App)) -> i32 {
     // scripts and AI agents run without a terminal: point them at the mode made for them instead of failing obscurely
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -89,7 +104,7 @@ pub fn run(theme: Option<ThemeMode>, paths: Vec<std::path::PathBuf>) -> i32 {
         });
     }
     let mut app = App::new(rt.handle().clone(), tx, theme);
-    app.open_paths(paths);
+    setup(&mut app);
     let result = (|| -> std::io::Result<()> {
         loop {
             if app.dirty {
@@ -187,6 +202,54 @@ pub(super) mod tests {
         app.picker = picker::Picker::open(files.path());
         std::mem::forget(files);
         (app, rt)
+    }
+
+    /// The downloader in each phase at many terminal sizes: nothing may panic, and the numbers show.
+    #[test]
+    fn the_downloader_draws_at_any_size() {
+        use crate::download::{self, Choice, FileState, Item, Plan};
+        let (mut app, _rt) = test_app();
+        app.open_downloader(None, false);
+        app.dl.link = "https://tvfs.tomasekvalla.cz/files/batch/batch_1797_ab12cd34.html".into();
+        let plan = Plan {
+            what: "batch of 3 file(s)".into(),
+            items: vec![
+                Item { url: "https://x/a".into(), rel: vec!["holiday-video-with-a-long-name.mp4".into()], size: Some(80_000_000) },
+                Item { url: "https://x/b".into(), rel: vec!["notes.md".into()], size: Some(2_000) },
+                Item { url: "https://x/c".into(), rel: vec!["photo.png".into()], size: None },
+            ],
+            batch_id: Some("batch_1797_ab12cd34".into()),
+            logged_in: false,
+        };
+        app.dl.plan = Some(plan.clone());
+        for phase in [dl::DlPhase::Link, dl::DlPhase::Resolving, dl::DlPhase::Choose, dl::DlPhase::Running, dl::DlPhase::Done] {
+            app.dl.phase = phase;
+            if phase == dl::DlPhase::Running {
+                let p = download::start(&plan, Choice::All);
+                {
+                    let mut g = download::lock(&p);
+                    g.files[0].state = FileState::Done;
+                    g.files[0].done = 80_000_000;
+                    g.files[1].state = FileState::Active;
+                    g.files[1].done = 1_000;
+                }
+                app.dl.progress = Some(p);
+                app.dl.view = Some(tvfs_core::upload::ClockView { speed_bps: Some(12.0 * 1_048_576.0), avg_bps: Some(9.5 * 1_048_576.0), left_s: Some(75.0), active_s: 8.0, stalled: false });
+                app.dl.confirm_cancel = true;
+            }
+            for w in (16..=130u16).step_by(3) {
+                for h in [8u16, 12, 20, 30, 45] {
+                    let _ = dump(&mut app, w, h);
+                }
+            }
+        }
+        app.dl.phase = dl::DlPhase::Running;
+        let s = dump(&mut app, 110, 40);
+        assert!(s.contains("12.0 MB/s · 101 Mbps"), "{s}");
+        assert!(s.contains("~1 min left") && s.contains("TE") && s.contains("8 s"), "{s}");
+        app.dl.phase = dl::DlPhase::Choose;
+        let s = dump(&mut app, 110, 40);
+        assert!(s.contains("All 3 files") && s.contains("Everything as one ZIP") && s.contains("notes.md"), "{s}");
     }
 
     #[test]

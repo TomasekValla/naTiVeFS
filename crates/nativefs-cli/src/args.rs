@@ -9,6 +9,8 @@ use crate::settings::ThemeMode;
 pub enum Command {
     /// Full-screen interface; with `paths` it opens straight on the upload options of those files.
     Tui { theme: Option<ThemeMode>, paths: Vec<PathBuf> },
+    /// The full-screen downloader (no login needed for public links), optionally with the link filled in.
+    Downloader { theme: Option<ThemeMode>, link: Option<String>, out: Option<PathBuf> },
     /// One-shot mode for AI agents.
     Agent(AgentArgs),
     /// Log in without the full-screen interface (servers, SSH); the password is read without echo, or from stdin.
@@ -85,6 +87,34 @@ fn expand_short(argv: Vec<String>) -> Vec<String> {
     head.iter().map(|s| s.to_string()).chain(argv.into_iter().skip(1)).collect()
 }
 
+/// `downloader [<link>] [--theme <t>]`: the full-screen downloader.
+fn parse_downloader(rest: &[String]) -> Result<Command, String> {
+    let (mut link, mut theme, mut out) = (None, None, None);
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--theme" => {
+                i += 1;
+                let v = rest.get(i).ok_or("--theme needs auto, dark or light")?;
+                theme = Some(ThemeMode::parse(v).ok_or("--theme needs auto, dark or light")?);
+            }
+            "--out" => {
+                i += 1;
+                out = Some(PathBuf::from(rest.get(i).ok_or("--out needs a folder")?));
+            }
+            "--help" | "-h" => return Ok(Command::Help),
+            a if is_flag(a) => return Err(format!("unknown argument \"{a}\" for downloader (try --help)")),
+            a => {
+                if link.replace(a.to_owned()).is_some() {
+                    return Err("downloader takes one link".into());
+                }
+            }
+        }
+        i += 1;
+    }
+    Ok(Command::Downloader { theme, link, out })
+}
+
 fn parse_account(argv: &[String]) -> Result<Command, String> {
     let (cmd, rest) = (argv[0].as_str(), &argv[1..]);
     let (mut user, mut instance) = (None, None);
@@ -147,6 +177,12 @@ pub struct AgentArgs {
     pub download: Option<String>,
     /// Folder for `--download` (default: the current folder).
     pub out: Option<PathBuf>,
+    /// `--download` a batch as one ZIP.
+    pub zip: bool,
+    /// `--download` only this file of a batch or share (1-based, as `--list` numbers them).
+    pub pick: Option<usize>,
+    /// `--download --list`: show what the link holds, download nothing.
+    pub list: bool,
 }
 
 impl AgentArgs {
@@ -166,6 +202,9 @@ impl AgentArgs {
             delete: None,
             force_unknown_id: false,
             download: None,
+            zip: false,
+            pick: None,
+            list: false,
             out: None,
         }
     }
@@ -177,6 +216,7 @@ naTiVeFS-cli - terminal client for TVFS (also: nativefscli, nativecli)
 Usage:
   naTiVeFS-cli [--theme dark|light|auto]    full-screen interface (log in, upload, recent uploads, settings); --theme is for this run only
   naTiVeFS-cli <path> [<path>...]           full-screen interface, opened on the upload options of these files/folders
+  naTiVeFS-cli downloader [<link>] [--out <folder>]   full-screen downloader: a file, a whole batch or the batch as a ZIP (no login for public links)
 
 Login without the interface (servers, SSH; for people, never for AI agents):
   naTiVeFS-cli login [--user <name>] [--password-stdin]   asks for the password without showing it, or reads it from stdin
@@ -196,7 +236,7 @@ Without the interface (AI agents and scripts; needs a login). Every upload and e
 first prints what will happen plus a one-time code, the second repeats the command with --confirm <CODE>.
   naTiVeFS-cli up <path> [<path>...] [options] [--json]            then the same with --confirm <CODE>
   naTiVeFS-cli rm <id> [--force-unknown-id] [--json]               then the same with --confirm <CODE>
-  naTiVeFS-cli get <link> [--out <folder>] [--json]                one step, nothing is uploaded
+  naTiVeFS-cli get <link> [--out <folder>] [--zip | --pick <n> | --list] [--json]   one step, nothing is uploaded
   (long forms, still accepted: --direct-no-cli-ui --choose-file-directly <path>..., --direct-no-cli-ui --delete <id>,
   --direct-no-cli-ui --download <link>; aliases upload / send, delete, download. A file named like a command: ./up)
 
@@ -216,9 +256,12 @@ Upload options:
 
 --delete: the id of an upload or of a TVFS Users Only share (both are printed as `id:` after an upload).
   --force-unknown-id allows an id that is neither among the recent uploads nor one of your shares.
---download: saves the file(s) behind a TVFS link with the saved login: a direct link, a reader / player page, a
-  batch page or a TVFS Users Only share (all its files, in their folders). --out <folder> (created if missing,
-  default: the current folder). Existing files are never overwritten: a new name gets \" (1)\", \" (2)\", ...
+--download: saves the file(s) behind a TVFS link (no login needed for public links; a TVFS Users Only share uses
+  the saved login): a direct link, a reader / player page, a batch page or a TVFS Users Only share (all its files,
+  in their folders). --out <folder> (created if missing, default: the current folder). --list shows the files and
+  downloads nothing, --pick <n> takes only file n of that list, --zip takes a batch as one ZIP. In a terminal a live
+  block shows speed (MB/s and Mbps), average, elapsed time (TE) and time left; the summary ends with the average.
+  Existing files are never overwritten: a new name gets \" (1)\", \" (2)\", ...
 The confirmation code is bound to the exact files (paths, sizes, modification times), the options and the logged-in
 account. stdin is not supported: write the content to a temporary file first.
 
@@ -255,6 +298,9 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     if argv[0] == "instance" || argv[0] == "instances" {
         return parse_instance(&argv);
     }
+    if argv[0] == "downloader" {
+        return parse_downloader(&argv[1..]);
+    }
     let argv = expand_short(argv);
     let mut direct = false;
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -269,6 +315,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     let mut delete: Option<String> = None;
     let mut download: Option<String> = None;
     let mut out: Option<String> = None;
+    let (mut zip, mut list) = (false, false);
+    let mut pick: Option<String> = None;
     let mut i = 0;
     while i < argv.len() {
         let a = argv[i].clone();
@@ -320,6 +368,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
                 let v = value("a folder", &mut i)?;
                 once(&mut out, "--out", v)?;
             }
+            "--zip" => zip = true,
+            "--list" => list = true,
+            "--pick" => {
+                let v = value("a file number (see --list)", &mut i)?;
+                once(&mut pick, "--pick", v)?;
+            }
             "--choose-file-directly" => {
                 choose = true;
                 if let Some(v) = inline {
@@ -356,7 +410,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
         return Err("--users-only and --public exclude each other".into());
     }
     let upload_only = anonymize || users_only || public || skip_unsupported || include_hidden || voice_note || keep_location || expire.is_some();
-    if direct || choose || upload_only || confirm.is_some() || json || delete.is_some() || force_unknown_id || download.is_some() || out.is_some() {
+    if direct || choose || upload_only || confirm.is_some() || json || delete.is_some() || force_unknown_id || download.is_some() || out.is_some() || zip || list || pick.is_some() {
         if !direct {
             return Err("these options need --direct-no-cli-ui (the AI agent mode)".into());
         }
@@ -371,16 +425,23 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
                 return Err("--download cannot be combined with --choose-file-directly or --delete".into());
             }
             if upload_only || confirm.is_some() || force_unknown_id {
-                return Err("--download takes only --out and --json (it uploads nothing and needs no --confirm)".into());
+                return Err("--download takes only --out, --zip, --pick, --list and --json (it uploads nothing and needs no --confirm)".into());
             }
+            if [zip, list, pick.is_some()].iter().filter(|x| **x).count() > 1 {
+                return Err("--zip, --pick and --list exclude each other".into());
+            }
+            let pick = match pick {
+                Some(p) => Some(p.trim().parse::<usize>().ok().filter(|n| *n > 0).ok_or("--pick needs a file number from 1 (see --list)")?),
+                None => None,
+            };
             let link = link.trim().to_owned();
             if link.is_empty() {
                 return Err("--download needs a TVFS link".into());
             }
-            return Ok(Command::Agent(AgentArgs { download: Some(link), out: out.map(PathBuf::from), ..AgentArgs::base(json, None) }));
+            return Ok(Command::Agent(AgentArgs { download: Some(link), out: out.map(PathBuf::from), zip, pick, list, ..AgentArgs::base(json, None) }));
         }
-        if out.is_some() {
-            return Err("--out only goes with --download".into());
+        if out.is_some() || zip || list || pick.is_some() {
+            return Err("--out, --zip, --pick and --list only go with --download (get <link>)".into());
         }
         if let Some(id) = delete {
             if choose {
@@ -458,6 +519,23 @@ mod tests {
     fn agent(s: &str) -> AgentArgs {
         let Command::Agent(a) = p(s).unwrap() else { panic!("not agent mode: {s}") };
         a
+    }
+
+    #[test]
+    fn download_options_and_the_downloader() {
+        let a = agent("get https://tvfs.tomasekvalla.cz/files/batch/b.html --zip --json");
+        assert!(a.zip && a.json && a.download.is_some() && a.pick.is_none() && !a.list);
+        assert_eq!(agent("get https://tvfs.tomasekvalla.cz/x.png --pick 2").pick, Some(2));
+        assert!(agent("get https://tvfs.tomasekvalla.cz/x.png --list").list);
+        assert!(p("get https://tvfs.tomasekvalla.cz/x.png --pick 0").is_err());
+        assert!(p("get https://tvfs.tomasekvalla.cz/x.png --zip --list").is_err());
+        assert!(p("up a.txt --zip").is_err());
+        assert_eq!(p("downloader").unwrap(), Command::Downloader { theme: None, link: None, out: None });
+        assert_eq!(
+            p("downloader https://tvfs.tomasekvalla.cz/x.png --out dl --theme dark").unwrap(),
+            Command::Downloader { theme: Some(ThemeMode::Dark), link: Some("https://tvfs.tomasekvalla.cz/x.png".into()), out: Some(PathBuf::from("dl")) }
+        );
+        assert!(p("downloader a b").is_err());
     }
 
     #[test]
@@ -634,7 +712,7 @@ mod tests {
     fn every_flag_is_in_both_help_texts() {
         for flag in [
             "--direct-no-cli-ui", "--choose-file-directly", "--expire", "--anonymize", "--users-only", "--public", "--skip-unsupported", "--include-hidden",
-            "--voice-note", "--keep-location", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--ai-help", "--theme",
+            "--voice-note", "--keep-location", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--zip", "--pick", "--list", "--ai-help", "--theme",
         ] {
             assert!(HELP.contains(flag), "HELP lacks {flag}");
             if flag != "--theme" && flag != "--ai-help" {
