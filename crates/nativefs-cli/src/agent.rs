@@ -120,7 +120,7 @@ async fn run_async(a: AgentArgs) -> i32 {
     };
 
     let total: u64 = files.iter().map(|f| f.size).sum();
-    let binding = confirm::binding(&files, a.expire_min, protected, a.anonymize, &user);
+    let binding = confirm::binding(&files, a.expire_min, protected, a.anonymize, a.keep_location, &user);
     let dir = match Config::data_dir() {
         Ok(d) => d,
         Err(e) => return fail(a.json, EXIT_FAILED, "error", &e.to_string()),
@@ -160,6 +160,7 @@ fn step_one(a: &AgentArgs, files: &[tvfs_core::upload::UploadFile], skipped: &[S
                 "total_size_text": size,
                 "expires_in": expiry_label,
                 "users_only": protected,
+                "keep_location": a.keep_location,
                 "anonymize": a.anonymize,
                 "files": list,
                 "skipped": skipped_json(skipped),
@@ -193,7 +194,7 @@ async fn upload(a: &AgentArgs, files: Vec<tvfs_core::upload::UploadFile>, skippe
     let total: u64 = names.iter().map(|n| n.1).sum();
     let uploader = new_uploader(&client);
     let run = Run::new(names.clone(), Control::default());
-    let req = UploadRequest { files, expiration_minutes: a.expire_min, remove_timestamp: tier2, chunking: chunk_mode(cfg), protected };
+    let req = UploadRequest { files, expiration_minutes: a.expire_min, remove_timestamp: tier2, chunking: chunk_mode(cfg), protected, keep_location: a.keep_location };
 
     // a progress line on stderr every few seconds keeps long uploads from looking stuck
     let ticker = {

@@ -97,6 +97,8 @@ pub struct Options {
     pub users_only: bool,
     /// Upload the audio files as voice notes (the row only exists when audio files are selected).
     pub voice_note: bool,
+    /// Keep the GPS location of photos and videos (the row only exists when such files are selected).
+    pub keep_location: bool,
     pub row: usize,
     pub files: Vec<tvfs_core::upload::UploadFile>,
     /// The screen "Back" returns to.
@@ -108,9 +110,31 @@ impl Options {
         self.files.iter().any(is_audio)
     }
 
-    /// Toggle rows after the expiry row: anonymize, users only and (with audio files) voice note.
+    pub fn has_media(&self) -> bool {
+        self.files.iter().any(crate::common::is_photo_or_video)
+    }
+
+    /// The row of "Keep the location" (after voice note), when photos or videos are selected.
+    pub fn location_row(&self) -> Option<usize> {
+        self.has_media().then(|| if self.has_audio() { 4 } else { 3 })
+    }
+
+    /// Rows: expiry, anonymize, users only, (with audio files) voice note, (with photos / videos) location.
     pub fn rows(&self) -> usize {
-        if self.has_audio() { 4 } else { 3 }
+        3 + usize::from(self.has_audio()) + usize::from(self.has_media())
+    }
+
+    fn toggle_row(&mut self, row: usize) {
+        if Some(row) == self.location_row() {
+            self.keep_location = !self.keep_location;
+            return;
+        }
+        match row {
+            1 => self.anonymize = !self.anonymize,
+            2 => self.users_only = !self.users_only,
+            3 => self.voice_note = !self.voice_note,
+            _ => {}
+        }
     }
 }
 
@@ -215,7 +239,7 @@ impl App {
             marquee_start: Instant::now(),
             theme,
             truecolor,
-            opts: Options { expiry: expiry_idx, anonymize: false, users_only: cfg.tvfs_users_only, voice_note: false, row: 0, files: Vec::new(), from: Screen::Picker },
+            opts: Options { expiry: expiry_idx, anonymize: false, users_only: cfg.tvfs_users_only, voice_note: false, keep_location: false, row: 0, files: Vec::new(), from: Screen::Picker },
             cfg,
             cli,
             client,
@@ -731,6 +755,7 @@ impl App {
         self.opts.files = files;
         self.opts.row = 0;
         self.opts.voice_note = false;
+        self.opts.keep_location = false;
         self.opts.from = Screen::Picker;
         self.opts.users_only = self.cfg.tvfs_users_only;
         self.screen = Screen::Options;
@@ -744,12 +769,10 @@ impl App {
             KeyCode::Down | KeyCode::Tab => o.row = (o.row + 1).min(o.rows() - 1),
             KeyCode::Left if o.row == 0 => o.expiry = o.expiry.saturating_sub(1),
             KeyCode::Right if o.row == 0 => o.expiry = (o.expiry + 1).min(expiry::LABELS.len() - 1),
-            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => match o.row {
-                1 => o.anonymize = !o.anonymize,
-                2 => o.users_only = !o.users_only,
-                3 => o.voice_note = !o.voice_note,
-                _ => {}
-            },
+            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
+                let row = o.row;
+                o.toggle_row(row);
+            }
             KeyCode::Enter => self.start_upload(),
             _ => {}
         }
@@ -781,6 +804,7 @@ impl App {
             remove_timestamp: self.status.tier == 2,
             chunking: chunk_mode(&self.cfg),
             protected: self.opts.users_only,
+            keep_location: self.opts.keep_location,
         };
         let uploader = new_uploader(&self.client);
         let (tx, run2) = (self.tx.clone(), run.clone());
@@ -1147,13 +1171,7 @@ impl App {
             }
             Hit::OptRow(i) => {
                 self.opts.row = i;
-                if i == 1 {
-                    self.opts.anonymize = !self.opts.anonymize;
-                } else if i == 2 {
-                    self.opts.users_only = !self.opts.users_only;
-                } else if i == 3 {
-                    self.opts.voice_note = !self.opts.voice_note;
-                }
+                self.opts.toggle_row(i);
             }
         }
     }

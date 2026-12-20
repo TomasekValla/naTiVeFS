@@ -57,6 +57,8 @@ pub struct UploadRequest {
     pub chunking: ChunkMode,
     /// "TVFS Users Only" share instead of public links.
     pub protected: bool,
+    /// Keep the GPS location in photos and videos (the server removes it by default; "Location: Keep" on the web).
+    pub keep_location: bool,
 }
 
 /// Progress notifications (besides the polled `Run::snapshot`).
@@ -205,6 +207,7 @@ struct Ctx {
     history_avg: Option<f64>,
     expiration: u32,
     remove_timestamp: bool,
+    keep_location: bool,
     batch_id: Option<String>,
     active: AtomicU32,
     slot_freed: Notify,
@@ -837,6 +840,7 @@ async fn upload_chunked(ctx: Arc<Ctx>, idx: usize, file: UploadFile, slot_state:
                 batch_id: ctx.batch_id.clone(),
                 voice_note: file.voice_note,
                 ai_generated: file.ai.map(|a| a.as_str().to_owned()),
+                keep_location: ctx.keep_location,
             };
             let body = serde_json::to_value(&init).map_err(|e| FileError::Failed(e.to_string()))?;
             let r: UploadInitResponse = with_retries(&ctx, "upload init", Retry::TransientOnly, |_| {
@@ -1043,6 +1047,9 @@ async fn upload_small(ctx: Arc<Ctx>, idx: usize, file: UploadFile, slot_state: A
             if let Some(a) = file.ai {
                 after.push(("aiGenerated", a.as_str().to_string()));
             }
+            if ctx.keep_location {
+                after.push(("keepLocation", "1".to_string()));
+            }
             let r: UploadCompleteResponse =
                 send_multipart(&ctx, "api/upload", &[], &[part], &after, Some(timeout), &sent, "Upload").await?;
             ctx.run.add_confirmed(idx, file.size);
@@ -1154,6 +1161,7 @@ impl Uploader {
             history_avg: self.history.get().average_mbs(),
             expiration: req.expiration_minutes,
             remove_timestamp: req.remove_timestamp,
+            keep_location: req.keep_location,
             batch_id,
             active: AtomicU32::new(0),
             slot_freed: Notify::new(),

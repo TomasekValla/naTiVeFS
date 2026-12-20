@@ -694,6 +694,9 @@ export component MainWindow inherits Window {
     in-out property <bool> users-only;
     // "Who can open" of the next upload (starts with the Users Only default from Settings): true = TVFS users only
     in-out property <bool> access-users;
+    // "Location in photos and videos" (the web's #locationSection): shown when photos or videos are queued
+    in property <bool> has-media;
+    in-out property <bool> keep-location;
     // Settings > TVFS in numbers (accounts only; empty = card hidden)
     in property <string> global-stats-text;
     // Settings > Expired pages: how many months an expired link says "This file has expired" (0, 1, 3, 6, 12)
@@ -1865,6 +1868,24 @@ export component MainWindow inherits Window {
                                     }
                                     Text {
                                         text: root.access-users ? "Only people logged in to TVFS can open it (they can log in on the link’s page)." : "Anyone who has the link can open it.";
+                                        font-size: 10.88px; color: Palette.dim; opacity: 0.8; horizontal-alignment: center; wrap: word-wrap;
+                                    }
+                                }
+                                if root.has-media : VerticalLayout {
+                                    padding-top: 6px;
+                                    spacing: 8px;
+                                    Text { text: "Location in photos and videos:"; font-size: 11.52px; font-weight: 600; color: Palette.dim; horizontal-alignment: center; }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Seg {
+                                            controlled: true;
+                                            options: ["Remove", "Keep"];
+                                            selected: root.keep-location ? 1 : 0;
+                                            picked(i) => { root.keep-location = i == 1; }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.keep-location ? "The files keep their GPS position: whoever opens them can see where they were taken." : "The GPS position is removed on the server; the camera, time and the rest stay. Videos up to 1 GB.";
                                         font-size: 10.88px; color: Palette.dim; opacity: 0.8; horizontal-alignment: center; wrap: word-wrap;
                                     }
                                 }

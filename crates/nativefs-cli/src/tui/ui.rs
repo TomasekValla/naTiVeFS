@@ -410,6 +410,12 @@ fn draw_options(app: &mut App, f: &mut Frame, body: Rect) {
         }
         lines.push(Line::from(v));
     }
+    if let Some(row) = app.opts.location_row() {
+        lines.push(Line::from(vec![
+            toggle(app.opts.keep_location),
+            Span::styled("Keep the GPS location in photos and videos (removed by default)", label_style(row)),
+        ]));
+    }
     for i in 0..app.opts.rows() - 1 {
         hits.push((Rect::new(inner.x, y_opt + i as u16, inner.width, 1), Hit::OptRow(i + 1)));
     }

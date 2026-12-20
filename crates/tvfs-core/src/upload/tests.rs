@@ -245,7 +245,7 @@ fn uploader(base: &str, resume: Arc<ResumeStore>) -> Uploader {
 }
 
 fn request(files: Vec<UploadFile>, chunking: ChunkMode) -> UploadRequest {
-    UploadRequest { files, expiration_minutes: 5, remove_timestamp: false, chunking, protected: false }
+    UploadRequest { files, expiration_minutes: 5, remove_timestamp: false, chunking, protected: false, keep_location: false }
 }
 
 fn no_events() -> Arc<dyn Fn(Event) + Send + Sync> {

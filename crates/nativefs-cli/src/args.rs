@@ -137,6 +137,8 @@ pub struct AgentArgs {
     pub include_hidden: bool,
     /// Upload the audio files among the given files as voice notes.
     pub voice_note: bool,
+    /// Keep the GPS location in photos and videos (the server removes it by default).
+    pub keep_location: bool,
     /// Delete this own upload (by file id) instead of uploading.
     pub delete: Option<String>,
     /// Allow `--delete` for an id that is not among the recent uploads.
@@ -160,6 +162,7 @@ impl AgentArgs {
             skip_unsupported: false,
             include_hidden: false,
             voice_note: false,
+            keep_location: false,
             delete: None,
             force_unknown_id: false,
             download: None,
@@ -206,6 +209,7 @@ Upload options:
   --include-hidden    folders: also take dot files / dot folders and secret-looking files (*.pem, *.key, id_rsa*,
                       .env*, *.p12, *.pfx, credentials*, ...), which are left out and listed as skipped by default
   --voice-note        upload the audio files as voice notes (public uploads only; needs at least one audio file)
+  --keep-location     keep the GPS location in photos and videos (TVFS removes it by default; camera and time always stay)
   --json              machine-readable output (includes the file_id of every upload); errors are JSON on stdout too
   --ai-help           onboarding text for AI agents (alias: help ai)
   --                  everything after it is a file or folder path (for names that start with a dash)
@@ -261,7 +265,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     let mut choose = false;
     let mut positional: Vec<PathBuf> = Vec::new();
     let (mut anonymize, mut users_only, mut public, mut skip_unsupported) = (false, false, false, false);
-    let (mut include_hidden, mut voice_note, mut force_unknown_id) = (false, false, false);
+    let (mut include_hidden, mut voice_note, mut force_unknown_id, mut keep_location) = (false, false, false, false);
     let mut delete: Option<String> = None;
     let mut download: Option<String> = None;
     let mut out: Option<String> = None;
@@ -302,6 +306,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
             "--skip-unsupported" => skip_unsupported = true,
             "--include-hidden" => include_hidden = true,
             "--voice-note" => voice_note = true,
+            "--keep-location" => keep_location = true,
             "--force-unknown-id" => force_unknown_id = true,
             "--delete" => {
                 let v = value("a file id", &mut i)?;
@@ -350,7 +355,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     if users_only && public {
         return Err("--users-only and --public exclude each other".into());
     }
-    let upload_only = anonymize || users_only || public || skip_unsupported || include_hidden || voice_note || expire.is_some();
+    let upload_only = anonymize || users_only || public || skip_unsupported || include_hidden || voice_note || keep_location || expire.is_some();
     if direct || choose || upload_only || confirm.is_some() || json || delete.is_some() || force_unknown_id || download.is_some() || out.is_some() {
         if !direct {
             return Err("these options need --direct-no-cli-ui (the AI agent mode)".into());
@@ -382,7 +387,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
                 return Err("--delete cannot be combined with --choose-file-directly".into());
             }
             if upload_only {
-                return Err("--delete cannot be combined with the upload options (--expire, --anonymize, --users-only, --public, --skip-unsupported, --include-hidden, --voice-note)".into());
+                return Err("--delete cannot be combined with the upload options (--expire, --anonymize, --users-only, --public, --skip-unsupported, --include-hidden, --voice-note, --keep-location)".into());
             }
             let id = id.trim().to_owned();
             if id.is_empty() {
@@ -418,6 +423,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
             skip_unsupported,
             include_hidden,
             voice_note,
+            keep_location,
             ..AgentArgs::base(json, confirm)
         }));
     }
@@ -628,7 +634,7 @@ mod tests {
     fn every_flag_is_in_both_help_texts() {
         for flag in [
             "--direct-no-cli-ui", "--choose-file-directly", "--expire", "--anonymize", "--users-only", "--public", "--skip-unsupported", "--include-hidden",
-            "--voice-note", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--ai-help", "--theme",
+            "--voice-note", "--keep-location", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--ai-help", "--theme",
         ] {
             assert!(HELP.contains(flag), "HELP lacks {flag}");
             if flag != "--theme" && flag != "--ai-help" {

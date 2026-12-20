@@ -139,6 +139,8 @@ pub fn biggest_selected() -> u64 {
 
 pub fn push_queue(ui: &MainWindow) {
     crate::expiry_ui::apply(ui);
+    // photos / videos: TVFS removes their GPS location unless "Keep" is picked (text mode never has media)
+    ui.set_has_media(with_state(|s| s.queue.iter().any(|f| f.mime.starts_with("image/") || f.mime.starts_with("video/"))));
     with_state(|s| {
         let rows: Vec<QueueRow> = s
             .queue
@@ -509,6 +511,7 @@ pub fn start_upload(ui: &MainWindow, shared: &Arc<Shared>) {
         remove_timestamp: shared.tier.load(Ordering::Relaxed) >= 2,
         chunking: chunk_mode(shared),
         protected,
+        keep_location: ui.get_keep_location(),
     };
     let run = Run::new(files.iter().map(|f| (f.upload_name(), f.size)), Control::default());
     reset_result(ui);

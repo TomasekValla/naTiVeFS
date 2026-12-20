@@ -229,6 +229,9 @@ pub struct UploadInit {
     /// "Written with AI" for .txt / .md: `"partly"` or `"fully"`; the server shows a note on the reader page only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai_generated: Option<String>,
+    /// Keep the GPS location (the server removes it from photos and videos by default); omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_location: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -509,6 +512,7 @@ mod tests {
             batch_id: None,
             voice_note: false,
             ai_generated: None,
+            keep_location: false,
         };
         assert!(serde_json::to_value(&init).unwrap().get("voiceNote").is_none());
         assert!(serde_json::to_value(&init).unwrap().get("aiGenerated").is_none());

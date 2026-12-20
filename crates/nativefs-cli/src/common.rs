@@ -48,6 +48,11 @@ pub fn is_audio(f: &UploadFile) -> bool {
     f.mime.starts_with("audio/")
 }
 
+/// Photos and videos: TVFS removes their GPS location unless the upload asks to keep it.
+pub fn is_photo_or_video(f: &UploadFile) -> bool {
+    f.mime.starts_with("image/") || f.mime.starts_with("video/")
+}
+
 /// File names that look like secrets; folder uploads leave them out unless `--include-hidden` is given.
 pub fn looks_secret(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
