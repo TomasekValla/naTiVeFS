@@ -1939,27 +1939,27 @@ export component MainWindow inherits Window {
 
                             // `.progress-container` (a batch: `.batch-mode`)
                             if root.uploading : VerticalLayout {
-                                spacing: root.batch-mode ? 9px : 8px;
+                                spacing: 8px;
                                 HorizontalLayout {
                                     Text {
                                         horizontal-stretch: 1;
                                         text: root.prog-status + (root.prog-dots ? "..." : "");
-                                        font-size: root.batch-mode ? 13.76px : 12.8px;
-                                        font-weight: root.batch-mode ? 700 : 600;
+                                        font-size: 12.8px;
+                                        font-weight: 600;
                                         color: root.ask-retry > 0 ? Palette.bad : Palette.text;
                                         overflow: elide;
                                         vertical-alignment: bottom;
                                     }
                                     Text {
                                         text: root.prog-pct;
-                                        font-size: root.batch-mode ? 20.8px : 12.8px;
-                                        font-weight: root.batch-mode ? 800 : 600;
+                                        font-size: 12.8px;
+                                        font-weight: 600;
                                         color: Palette.text;
                                         vertical-alignment: bottom;
                                     }
                                 }
                                 Rectangle {
-                                    height: root.batch-mode ? 8px : 6px;
+                                    height: 6px;
                                     border-radius: self.height / 2;
                                     background: Palette.border;
                                     Rectangle {
@@ -1980,16 +1980,15 @@ export component MainWindow inherits Window {
                                 // "73 MB of 198 MB" ... "~1 min left · 2.1 MB/s"
                                 if root.batch-mode : HorizontalLayout {
                                     spacing: 4px;
-                                    Text { text: root.prog-sent; font-size: 13.76px; font-weight: 700; color: Palette.text; vertical-alignment: bottom; }
-                                    Text { horizontal-stretch: 1; text: root.prog-of; font-size: 13.76px; color: Palette.dim; overflow: elide; vertical-alignment: bottom; }
-                                    Text { text: root.prog-left; font-size: 13.76px; font-weight: 700; color: Palette.text; vertical-alignment: bottom; }
-                                    Text { text: root.prog-speed; font-size: 13.76px; color: Palette.dim; vertical-alignment: bottom; }
+                                    Text { text: root.prog-sent; font-size: 12px; color: Palette.dim; vertical-alignment: bottom; }
+                                    Text { horizontal-stretch: 1; text: root.prog-of; font-size: 12px; color: Palette.dim; overflow: elide; vertical-alignment: bottom; }
+                                    Text { text: root.prog-left; font-size: 12px; color: Palette.dim; vertical-alignment: bottom; }
+                                    Text { text: root.prog-speed; font-size: 12px; color: Palette.dim; vertical-alignment: bottom; }
                                 }
                                 HorizontalLayout {
                                     padding-top: 2px;
-                                    opacity: root.batch-mode ? 0.85 : 1;
-                                    Text { horizontal-stretch: 1; text: root.prog-te; font-size: root.batch-mode ? 11.52px : 12px; color: Palette.dim; }
-                                    Text { text: root.prog-mbps + " • " + root.prog-avg; font-size: root.batch-mode ? 11.52px : 12px; color: Palette.dim; }
+                                                                        Text { horizontal-stretch: 1; text: root.prog-te; font-size: 12px; color: Palette.dim; }
+                                    Text { text: root.prog-mbps + " • " + root.prog-avg; font-size: 12px; color: Palette.dim; }
                                 }
                                 if root.per-file.length > 0 : VerticalLayout {
                                     padding-top: 6px;
@@ -2006,7 +2005,9 @@ export component MainWindow inherits Window {
                                                     spacing: 2px;
                                                     HorizontalLayout {
                                                         height: 16px;
-                                                        spacing: 8px;
+                                                        // no layout spacing: the hidden elements of the other row kind would still get it and push the file
+                                                        // names to the right of the "failed" reason below them; the gaps are explicit spacers instead
+                                                        spacing: 0px;
                                                         // a folded group: "✓ 4 files done · 30 MB" ... show
                                                         Text {
                                                             visible: pf.kind == 1;
@@ -2017,12 +2018,13 @@ export component MainWindow inherits Window {
                                                             color: Palette.dim;
                                                             vertical-alignment: center;
                                                         }
+                                                        Rectangle { width: pf.kind == 1 ? 8px : 0px; }
                                                         Rectangle {
                                                             visible: pf.kind == 1;
                                                             width: pf.kind == 1 ? fold-t.preferred-width + 6px : 0px;
                                                             fold-t := Text {
                                                                 text: pf.open ? "hide" : "show";
-                                                                font-size: 10.56px;
+                                                                font-size: 9.92px;
                                                                 color: fold-ta.has-hover ? Palette.text : Palette.dim;
                                                                 vertical-alignment: center;
                                                             }
@@ -2044,6 +2046,7 @@ export component MainWindow inherits Window {
                                                             overflow: elide;
                                                             vertical-alignment: center;
                                                         }
+                                                        Rectangle { width: pf.kind == 0 ? 8px : 0px; }
                                                         Rectangle {
                                                             visible: pf.kind == 0;
                                                             horizontal-stretch: pf.kind == 0 ? 1 : 0;
@@ -2066,6 +2069,7 @@ export component MainWindow inherits Window {
                                                                 }
                                                             }
                                                         }
+                                                        Rectangle { width: pf.kind == 0 ? 8px : 0px; }
                                                         Text {
                                                             visible: pf.kind == 0;
                                                             width: pf.kind == 0 ? max(78px, self.preferred-width) : 0px;
@@ -2080,7 +2084,7 @@ export component MainWindow inherits Window {
                                                         visible: pf.reason != "";
                                                         height: pf.reason != "" ? self.preferred-height : 0px;
                                                         text: pf.reason;
-                                                        font-size: 10.56px;
+                                                        font-size: 9.92px;
                                                         color: Palette.bad;
                                                         opacity: 0.85;
                                                         wrap: word-wrap;
@@ -2105,7 +2109,7 @@ export component MainWindow inherits Window {
                                     padding-top: 4px;
                                     Text {
                                         text: root.ask-retry == 1 ? "Send it again, or finish the batch without it?" : "Send them again, or finish the batch without them?";
-                                        font-size: 12.48px;
+                                        font-size: 12px;
                                         color: Palette.bad;
                                         wrap: word-wrap;
                                     }
@@ -2117,7 +2121,7 @@ export component MainWindow inherits Window {
                                             border-width: 1px;
                                             border-color: Palette.bad;
                                             background: rt-ta.has-hover ? #ffffff14 : transparent;
-                                            Text { text: "Retry failed (" + root.ask-retry + ")"; font-size: 12.48px; font-weight: 700; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                                            Text { text: "Retry failed (" + root.ask-retry + ")"; font-size: 12.8px; font-weight: 600; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
                                             rt-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.retry-answer(true); } }
                                         }
                                         Rectangle {
@@ -2126,7 +2130,7 @@ export component MainWindow inherits Window {
                                             border-width: 1px;
                                             border-color: Palette.border;
                                             background: sk-ta.has-hover ? #ffffff14 : transparent;
-                                            Text { text: "Finish without them"; font-size: 12.48px; font-weight: 700; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                                            Text { text: "Finish without them"; font-size: 12.8px; font-weight: 600; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
                                             sk-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.retry-answer(false); } }
                                         }
                                     }
