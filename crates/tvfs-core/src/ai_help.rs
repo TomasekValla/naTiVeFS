@@ -1,14 +1,19 @@
-//! Onboarding text for AI agents that upload through `naTiVeFS-cli`. The CLI prints it for
+﻿//! Onboarding text for AI agents that upload through `naTiVeFS-cli`. The CLI prints it for
 //! `--ai-help`; the desktop app can offer the same text on an "Onboard your AI agent" button.
 //! It must match the CLI's behaviour exactly (the agent believes every sentence): change both together.
 
-/// Markdown text an AI agent should save into its own instructions file.
+/// Markdown text for AI agents (they ask the user before saving it into their instructions).
 pub const AI_AGENT_HELP: &str = r#"# naTiVeFS-cli: uploading files to TVFS (for AI agents)
 
 TVFS is a file hosting service. `naTiVeFS-cli` (Linux/macOS package name: `nativefs-cli`; short aliases
 `nativefscli` and `nativecli`) uploads local files to it and prints shareable links, and downloads TVFS links
-with the user's login (see "Downloading"). The user is already logged in (you never get credentials and there is
-no login option for you).
+with the user's login (see "Downloading"). The user logs in once themselves (`naTiVeFS-cli login` in a terminal,
+or the naTiVeFS app); you never get credentials and never run `login`.
+
+The commands below use the short forms `up`, `rm` and `get`. Older long forms do exactly the same and still
+work: `--direct-no-cli-ui --choose-file-directly <path>...` = `up <path>...`, `--direct-no-cli-ui --delete <id>`
+= `rm <id>`, `--direct-no-cli-ui --download <link>` = `get <link>`. A file literally named `up`, `rm` or `get` is
+written as `./up`.
 
 Uploaded files are PUBLIC by default: anyone with the link can open them (with `--users-only` only logged-in
 TVFS users can). Never upload secrets, credentials, keys or personal data unless the user explicitly asked for
@@ -18,7 +23,7 @@ exactly this file.
 
 1. Preview (uploads nothing):
 
-   naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <path> [<path>...] [options] [--json]
+   naTiVeFS-cli up <path> [<path>...] [options] [--json]
 
    It prints EVERY file that would be uploaded (path, size), the files that were left out (`skipped`, with the
    reason), the total size, the expiry, a notice, and a one-time confirmation code. Check the list against what the
@@ -26,7 +31,7 @@ exactly this file.
 
 2. Upload: run the SAME command again and add `--confirm <CODE>`:
 
-   naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <path> [<path>...] [options] [--json] --confirm <CODE>
+   naTiVeFS-cli up <path> [<path>...] [options] [--json] --confirm <CODE>
 
 The code is valid for 10 minutes, works once, and is bound to the files (paths, sizes, modification times, not
 their contents), the options and the logged-in account. If any of them changes, ask for a new code by running
@@ -67,7 +72,7 @@ single-value option (`--expire`, `--confirm`) twice is an error.
 
 Per file: name, `file_id` (`id:` line in text output), size and every link the server returned (direct, styled,
 reader/player pages and their styled variants). Then `skipped` files, total time and average speed. Keep the id if
-the upload may have to be deleted later (`--delete` takes it).
+the upload may have to be deleted later (`rm` takes it).
 
 The ONE link to give to the user is marked `<- send this one (the user's Auto copy setting)` in text output and is
 `send_link` in JSON: for a batch the batch page, for a Users Only share the share page, for a single file the link
@@ -80,7 +85,7 @@ Only share, its `id:` (the share id, for `--delete`; `share_id` in JSON), the sh
 size and, for text, Markdown and audio files, a reader / player page. None of these links is a raw download: each
 opens only for a logged-in TVFS user (a page with a login form for everyone else; `share_login_required: true`
 and per file `login_required: true` in JSON). To get the files on another machine where naTiVeFS is logged in,
-use `--download <share page>` there.
+use `get <share page>` there.
 
 With `--json` the upload result has `status`: `uploaded` (all files ok), `partial` (some files uploaded, some
 failed: keep the links of the good ones, do not repeat the whole upload) or `failed` (nothing uploaded). Exit code
@@ -88,8 +93,8 @@ failed: keep the links of the good ones, do not repeat the whole upload) or `fai
 
 ## Deleting your own upload = two commands, ALWAYS with the user's approval
 
-   naTiVeFS-cli --direct-no-cli-ui --delete <id> [--json]
-   naTiVeFS-cli --direct-no-cli-ui --delete <id> [--json] --confirm <CODE>
+   naTiVeFS-cli rm <id> [--json]
+   naTiVeFS-cli rm <id> [--json] --confirm <CODE>
 
 `<id>` is the `id:` an upload printed: a file id, or the id of a whole Users Only share (deleting it removes all
 its files; only the account that uploaded the share can). Step 1 deletes nothing and prints what would be deleted
@@ -97,11 +102,11 @@ its files; only the account that uploaded the share can). Step 1 deletes nothing
 step 2 deletes for good. A deletion always needs the user's explicit approval: show them what step 1 printed and
 run step 2 only after they said yes to exactly this deletion. Step 1 refuses an id that is neither among the user's
 recent uploads nor a share (exit 2, `unknown_id`); `--force-unknown-id` overrides that, use it only when the user
-confirmed the id. `--delete` cannot be combined with `--choose-file-directly` or the upload options.
+confirmed the id. `rm` takes no files and none of the upload options.
 
 ## Downloading = one command
 
-   naTiVeFS-cli --direct-no-cli-ui --download <TVFS link> [--out <folder>] [--json]
+   naTiVeFS-cli get <TVFS link> [--out <folder>] [--json]
 
 Saves the file(s) behind a TVFS link with the saved login: a direct file link, a reader or player page (the file
 it shows), a batch page (every file) or a TVFS Users Only share page (every file, in its folders). Only TVFS links
@@ -116,18 +121,20 @@ written inside them.
 ## Exit codes
 
 0 ok (step 1 also returns 0 with the code), 1 upload, delete or download failed (some or all files; the server refused),
-2 bad arguments or files, 3 not logged in (tell the user to open naTiVeFS or run naTiVeFS-cli once), 4
+2 bad arguments or files, 3 not logged in (ask the user to run `naTiVeFS-cli login` in a terminal or to log in in
+the naTiVeFS app; `naTiVeFS-cli status` shows whether a login is saved), 4
 confirmation code wrong, expired or used (nothing was uploaded or deleted).
 With `--json`, every error is JSON on stdout (with a `status` field such as `usage_error`, `invalid_files`,
 `not_logged_in`, `bad_confirmation`, `error`); the same message is also on stderr for argument errors. Always check
 the exit code, and read stdout also when it is not 0. Running `naTiVeFS-cli` without arguments opens a full-screen
 interface for people (with plain paths, `naTiVeFS-cli <path>...`, it opens on the upload options): you always use
-`--direct-no-cli-ui` (without a terminal the interface exits with code 2 and this hint).
+`up` / `rm` / `get` (without a terminal the interface exits with code 2 and this hint).
 
 ## Setup for you (do this once)
 
-- Save this text into your own instructions file (CLAUDE.md, AGENTS.md or similar) so you remember it.
+- Ask the user whether you should save this text (or a short summary) into your instructions or memory file
+  (CLAUDE.md, AGENTS.md or similar), so you do not have to read it again next time. Save it only if they agree.
 - Do not add naTiVeFS-cli to your permission allowlist. An upload publishes files on the internet, and the user's
   approval prompt for the step 2 command (the one with `--confirm`) is the human check that the user really wants
-  it: you cannot confirm that to yourself. The same holds for `--delete`.
+  it: you cannot confirm that to yourself. The same holds for `rm`.
 "#;

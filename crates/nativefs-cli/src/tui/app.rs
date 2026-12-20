@@ -191,7 +191,7 @@ pub struct App {
     pub next_status: Option<Instant>,
     /// Files given on the command line, opened once the user is logged in.
     pending_paths: Vec<PathBuf>,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<super::desktop::Clipboard>,
 }
 
 fn home_dir() -> PathBuf {
@@ -583,7 +583,7 @@ impl App {
     fn menu_action(&mut self, i: usize) {
         match i {
             0 => {
-                if self.cli.picker == PickerMode::System {
+                if self.cli.picker == PickerMode::System && super::desktop::HAS_DIALOG {
                     self.screen = Screen::SystemPick;
                     self.open_dialog(false);
                 } else {
@@ -667,11 +667,8 @@ impl App {
         let tx = self.tx.clone();
         let dir = self.picker.dir.clone();
         std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new();
-            if let Some(dir) = dir {
-                d = d.set_directory(dir);
-            }
-            let picked = if folder { d.set_title("Choose a folder to upload").pick_folder().map(|p| vec![p]) } else { d.set_title("Choose files to upload").pick_files() };
+            let title = if folder { "Choose a folder to upload" } else { "Choose files to upload" };
+            let picked = super::desktop::pick(title, dir, folder);
             let _ = tx.send(match picked {
                 Some(p) if !p.is_empty() => Msg::PickedDirect(p),
                 _ => Msg::PickCancelled,
@@ -697,11 +694,7 @@ impl App {
         let tx = self.tx.clone();
         let dir = self.picker.dir.clone();
         std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title("Choose files to upload");
-            if let Some(dir) = dir {
-                d = d.set_directory(dir);
-            }
-            if let Some(files) = d.pick_files() {
+            if let Some(files) = super::desktop::pick("Choose files to upload", dir, false) {
                 let _ = tx.send(Msg::Picked(files));
             }
         });
@@ -923,10 +916,10 @@ impl App {
 
     pub fn copy_text(&mut self, text: &str) -> bool {
         if self.clipboard.is_none() {
-            self.clipboard = arboard::Clipboard::new().ok();
+            self.clipboard = super::desktop::Clipboard::open();
         }
-        match self.clipboard.as_mut().map(|c| c.set_text(text.to_owned())) {
-            Some(Ok(())) => true,
+        match self.clipboard.as_mut().map(|c| c.set(text)) {
+            Some(true) => true,
             _ => {
                 self.toast("Clipboard is not available here.", true);
                 false

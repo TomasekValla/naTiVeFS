@@ -1,6 +1,7 @@
 //! The full-screen interface: terminal setup, the event loop, and a text-dump helper for tests.
 
 mod app;
+mod desktop;
 #[cfg(test)]
 mod nav_tests;
 mod picker;
@@ -44,7 +45,7 @@ pub fn run(theme: Option<ThemeMode>, paths: Vec<std::path::PathBuf>) -> i32 {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         eprintln!("naTiVeFS-cli: no interactive terminal here, so the full-screen interface cannot start.");
-        eprintln!("For scripts and AI agents: naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <file> (details: naTiVeFS-cli --ai-help)");
+        eprintln!("For scripts and AI agents: naTiVeFS-cli up <file> (details: naTiVeFS-cli --ai-help)");
         return 2;
     }
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {

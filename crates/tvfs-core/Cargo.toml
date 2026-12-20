@@ -20,7 +20,8 @@ toml = "0.8"
 semver = "1"
 shlex = "1"
 minisign-verify = "0.2"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+# OS credential store for the login; without it (headless builds) the login lives in a private file, see session.rs
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"], optional = true }
 tokio-util = "0.7"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 mime_guess = "2"
@@ -28,6 +29,10 @@ infer = { version = "0.19", default-features = false, features = ["std"] }
 fastrand = "2"
 # Markdown for the native reader (same parser Slint uses internally)
 pulldown-cmark = { version = "0.13", default-features = false }
+
+[features]
+default = ["keyring"]
+keyring = ["dep:keyring"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }

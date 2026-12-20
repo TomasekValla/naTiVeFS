@@ -34,6 +34,21 @@ Notes:
 - GNOME shows the tray icon only with the AppIndicator extension.
 - Also available: `naTiVeFS-linux-x64.AppImage` from [Releases](https://github.com/TomasekValla/naTiVeFS/releases), which uses the system's libmpv and ffmpeg.
 
+### Servers without a desktop (headless)
+
+Only the command line client, as one static file that runs on any Linux distribution (x64 or arm64) and needs no system libraries. Two sizes in [Releases](https://github.com/TomasekValla/naTiVeFS/releases):
+
+- `naTiVeFS-linux-<x64|arm64>-headless-no-app.tar.gz`: `nativefs-cli` with the full-screen terminal interface.
+- `naTiVeFS-linux-<x64|arm64>-headless-mini-no-tui-no-app.tar.gz`: `nativefs-cli` without the interface (smallest).
+
+```bash
+mkdir -p ~/.local/bin && tar -xzf naTiVeFS-linux-x64-headless-mini-no-tui-no-app.tar.gz -C ~/.local/bin
+nativefs-cli login          # asks for the username and the password (not shown)
+nativefs-cli up report.pdf  # prints what will be uploaded and a code; then the same with --confirm <CODE>
+```
+
+Without a desktop there is no system credential store, so the login is saved in `~/.config/nativefs/session.json`, readable by your user only (like `gh` or `ssh` keep theirs). `nativefs-cli status` shows where it is, `nativefs-cli logout` removes it. The normal app and CLI do the same when the credential store does not work; `NATIVEFS_LOGIN_STORE=file` or `=keyring` picks one. For scripts: `printf '%s\n' "$PASSWORD" | nativefs-cli login --user <name> --password-stdin`.
+
 ## macOS (Apple Silicon)
 
 ```bash

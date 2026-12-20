@@ -4221,6 +4221,7 @@ dependencies = [
  "arboard",
  "directories",
  "fastrand",
+ "libc",
  "ratatui",
  "rfd",
  "serde",
@@ -4230,6 +4231,7 @@ dependencies = [
  "tokio-util",
  "toml 0.8.2",
  "tvfs-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

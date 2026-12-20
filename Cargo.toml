@@ -25,7 +25,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 url = "2"
-tvfs-core = { path = "crates/tvfs-core" }
+# default features off so the headless CLI builds can leave the OS credential store out; the app asks for it
+tvfs-core = { path = "crates/tvfs-core", default-features = false }
 nativefs-ipc = { path = "crates/nativefs-ipc" }
 
 [profile.release]
@@ -33,6 +34,12 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Headless CLI release builds (servers): smallest binary over speed; uploads are network bound anyway.
+[profile.headless]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
 
 # Thumbnail decoding stays usable in debug builds.
 [profile.dev.package.rav1d]

@@ -17,7 +17,7 @@ path = "src/main.rs"
 rayon = "1"
 # unstable-winit-030: raw winit events for wheel / middle-button autoscroll and the monitor refresh rate
 slint = { version = "1", features = ["unstable-winit-030"] }
-tvfs-core.workspace = true
+tvfs-core = { workspace = true, features = ["keyring"] }
 nativefs-audio = { path = "../nativefs-audio" }
 nativefs-ipc.workspace = true
 tokio.workspace = true

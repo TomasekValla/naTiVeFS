@@ -25,7 +25,7 @@ pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_NOT_LOGGED_IN: i32 = 3;
 pub const EXIT_BAD_CODE: i32 = 4;
 
-pub const NOT_LOGGED_IN: &str = "Not logged in. Open naTiVeFS or run naTiVeFS-cli once to log in.";
+pub const NOT_LOGGED_IN: &str = "Not logged in. Ask the user to log in once: `naTiVeFS-cli login` in a terminal (or the naTiVeFS app).";
 
 pub fn notice(count: usize, size: &str, protected: bool) -> String {
     if protected {
@@ -408,10 +408,10 @@ pub fn render_text(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
     if let Some(s) = &fin.share_link {
         out.push_str("TVFS Users Only share: only logged-in TVFS users can open it. None of its links is a raw download.\n");
         if let Some(id) = &fin.share_id {
-            out.push_str(&format!("  id: {id}  (for --delete)\n"));
+            out.push_str(&format!("  id: {id}  (for rm)\n"));
         }
         out.push_str(&format!("  Share page (requires a TVFS login): {s}{}\n", mark(s)));
-        out.push_str(&format!("  To download it where naTiVeFS is logged in: naTiVeFS-cli --direct-no-cli-ui --download {s}\n"));
+        out.push_str(&format!("  To download it where naTiVeFS is logged in: naTiVeFS-cli get {s}\n"));
         out.push_str("Files in the share:\n");
         for f in &fin.files {
             match &f.result {
@@ -430,7 +430,7 @@ pub fn render_text(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
                 Ok(r) => {
                     out.push_str(&format!("{} ({})\n", f.name, fmt_bytes(r.size)));
                     if !r.file_id.is_empty() {
-                        out.push_str(&format!("  id: {}  (for --delete)\n", r.file_id));
+                        out.push_str(&format!("  id: {}  (for rm)\n", r.file_id));
                     }
                     for l in links::collect(r, prefs) {
                         out.push_str(&format!("  {}: {}{}\n", l.label, l.url, mark(&l.url)));
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(v["skipped"][0]["path"], "/x/LICENSE");
         assert_eq!(v["skipped"][0]["reason"], "no extension");
         let t = render_text(&f, p, 1.0, 1.0, &sk);
-        assert!(t.contains("  id: id42  (for --delete)\n") && t.contains("Skipped (1, not uploaded):") && t.contains("/x/LICENSE - no extension"), "{t}");
+        assert!(t.contains("  id: id42  (for rm)\n") && t.contains("Skipped (1, not uploaded):") && t.contains("/x/LICENSE - no extension"), "{t}");
         // no skipped files: an empty list, no extra text
         assert_eq!(render_json(&f, p, 1.0, 1.0, &[])["skipped"], serde_json::json!([]));
         assert!(!render_text(&f, p, 1.0, 1.0, &[]).contains("Skipped"));
@@ -569,9 +569,9 @@ mod tests {
         let p = Prefs { auto: AutoCopy::Normal, prefer_tool: true, image_styled: false };
         let t = render_text(&f, p, 1.0, 1.0, &[]);
         assert!(!t.contains("Direct link"), "{t}");
-        assert!(t.contains("  id: sh1  (for --delete)\n"), "{t}");
+        assert!(t.contains("  id: sh1  (for rm)\n"), "{t}");
         assert!(t.contains(&format!("Share page (requires a TVFS login): https://x/files/protected/pages/sh1.html{SEND_MARK}")), "{t}");
-        assert!(t.contains("--download https://x/files/protected/pages/sh1.html"), "{t}");
+        assert!(t.contains("naTiVeFS-cli get https://x/files/protected/pages/sh1.html"), "{t}");
         assert!(t.contains("Reader / player page (requires a TVFS login): https://x/files/protected/tools/n_reader.html"), "{t}");
         let v = render_json(&f, p, 1.0, 1.0, &[]);
         assert_eq!((v["share_id"].as_str(), v["share_login_required"].as_bool()), (Some("sh1"), Some(true)));

@@ -19,12 +19,28 @@ tokio-util = "0.7"
 serde.workspace = true
 serde_json.workspace = true
 # terminal UI; crossterm is used through ratatui's re-export (one version)
-ratatui = "0.30"
-arboard = { version = "3", default-features = false }
-rfd = "0.17"
+ratatui = { version = "0.30", optional = true }
+arboard = { version = "3", default-features = false, optional = true }
+rfd = { version = "0.17", optional = true }
 fastrand = "2"
 directories = "6"
 toml = "0.8"
+
+# hidden password prompt for `login` (no echo), without a terminal UI library
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+# The normal build has everything. Headless release builds (servers without a desktop):
+#   --no-default-features --features tui   CLI + full-screen interface, no system dialog / clipboard / credential store
+#   --no-default-features                  CLI only (agent mode, login, upload, download)
+[features]
+default = ["tui", "desktop", "keyring"]
+tui = ["dep:ratatui"]
+desktop = ["tui", "dep:arboard", "dep:rfd"]
+keyring = ["tvfs-core/keyring"]
 
 [dev-dependencies]
 tempfile = "3"

@@ -80,3 +80,11 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   cannot read stays as its source. Inline `$formulas$` are written as text with Unicode symbols (`ceil(x)`, `x²`, `α ≤ β`)
   because a Slint text line cannot hold a picture; only symbols the common UI fonts draw are used, anything else shows the
   TeX source. The web reader uses KaTeX for both.
+- Headless servers (1.4): the login falls back to a `session.json` next to the config, mode 0600, when the OS credential
+  store does not work (no Secret Service without a desktop), the way `gh` and `ssh` keep tokens. A later save to the
+  credential store removes the file. `NATIVEFS_LOGIN_STORE=file|keyring` overrides. The CLI gained `login` (hidden
+  password prompt or `--password-stdin`), `logout`, `status`, and short agent commands `up` / `rm` / `get` for the long
+  `--direct-no-cli-ui ...` forms, which stay accepted. The AI help now tells agents to ask the user before saving it.
+- Headless release builds: static musl binaries of the CLI only (one file per architecture runs on every distribution,
+  so no per-distribution packages), with and without the terminal interface, without the credential store, file dialog
+  and clipboard (cargo features `tui`, `desktop`, `keyring`), built with a size-optimized profile.

@@ -11,9 +11,58 @@ pub enum Command {
     Tui { theme: Option<ThemeMode>, paths: Vec<PathBuf> },
     /// One-shot mode for AI agents.
     Agent(AgentArgs),
+    /// Log in without the full-screen interface (servers, SSH); the password is read without echo, or from stdin.
+    Login { user: Option<String>, password_stdin: bool },
+    Logout,
+    /// Who is logged in and where the login is stored.
+    Status { json: bool },
     Help,
     AiHelp,
     Version,
+}
+
+/// Short commands for the agent mode: `up` = `--direct-no-cli-ui --choose-file-directly`, `rm <id>` =
+/// `--direct-no-cli-ui --delete <id>`, `get <link>` = `--direct-no-cli-ui --download <link>`. A file really named like
+/// one of these words is written as `./up`.
+fn expand_short(argv: Vec<String>) -> Vec<String> {
+    let Some(first) = argv.first() else { return argv };
+    let head: &[&str] = match first.as_str() {
+        "up" | "upload" | "send" => &["--direct-no-cli-ui", "--choose-file-directly"],
+        "rm" | "delete" => &["--direct-no-cli-ui", "--delete"],
+        "get" | "download" => &["--direct-no-cli-ui", "--download"],
+        _ => return argv,
+    };
+    head.iter().map(|s| s.to_string()).chain(argv.into_iter().skip(1)).collect()
+}
+
+fn parse_account(argv: &[String]) -> Result<Command, String> {
+    let (cmd, rest) = (argv[0].as_str(), &argv[1..]);
+    let mut user = None;
+    let (mut password_stdin, mut json) = (false, false);
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--user" | "-u" if cmd == "login" => {
+                i += 1;
+                let v = rest.get(i).filter(|v| !is_flag(v)).ok_or("--user needs a username")?;
+                user = Some(v.trim().to_owned());
+            }
+            a if cmd == "login" && a.starts_with("--user=") => user = Some(a[7..].trim().to_owned()),
+            "--password-stdin" if cmd == "login" => password_stdin = true,
+            "--json" if cmd == "status" => json = true,
+            "--help" | "-h" => return Ok(Command::Help),
+            a => return Err(format!("unknown argument \"{a}\" for {cmd} (try --help)")),
+        }
+        i += 1;
+    }
+    if user.as_deref() == Some("") {
+        return Err("--user needs a username".into());
+    }
+    Ok(match cmd {
+        "login" => Command::Login { user, password_stdin },
+        "logout" => Command::Logout,
+        _ => Command::Status { json },
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -70,12 +119,20 @@ Usage:
   naTiVeFS-cli [--theme dark|light|auto]    full-screen interface (log in, upload, recent uploads, settings); --theme is for this run only
   naTiVeFS-cli <path> [<path>...]           full-screen interface, opened on the upload options of these files/folders
 
-For AI agents (never opens the interface; needs an existing login). Every upload and every delete takes two
-steps: the first prints what will happen plus a one-time code, the second repeats the command with --confirm <CODE>.
-  naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <path> [<path>...] [options] [--json]
-  naTiVeFS-cli --direct-no-cli-ui --choose-file-directly <path> ... [options] --confirm <CODE>
-  naTiVeFS-cli --direct-no-cli-ui --delete <id> [--force-unknown-id] [--json]    (then again with --confirm <CODE>)
-  naTiVeFS-cli --direct-no-cli-ui --download <link> [--out <folder>] [--json]       (one step, nothing is uploaded)
+Login without the interface (servers, SSH; for people, never for AI agents):
+  naTiVeFS-cli login [--user <name>] [--password-stdin]   asks for the password without showing it, or reads it from stdin
+  naTiVeFS-cli logout                       removes the saved login (it is shared with the naTiVeFS app)
+  naTiVeFS-cli status [--json]              who is logged in and where the login is stored
+The login is kept in the system credential store; where there is none (servers without a desktop) it goes to
+session.json next to the config, readable by its owner only. NATIVEFS_LOGIN_STORE=file|keyring picks one.
+
+Without the interface (AI agents and scripts; needs a login). Every upload and every delete takes two steps: the
+first prints what will happen plus a one-time code, the second repeats the command with --confirm <CODE>.
+  naTiVeFS-cli up <path> [<path>...] [options] [--json]            then the same with --confirm <CODE>
+  naTiVeFS-cli rm <id> [--force-unknown-id] [--json]               then the same with --confirm <CODE>
+  naTiVeFS-cli get <link> [--out <folder>] [--json]                one step, nothing is uploaded
+  (long forms, still accepted: --direct-no-cli-ui --choose-file-directly <path>..., --direct-no-cli-ui --delete <id>,
+  --direct-no-cli-ui --download <link>; aliases upload / send, delete, download. A file named like a command: ./up)
 
 Upload options:
   --expire <time>     5m 30m 1h 6h 12h 1d 2d 3d 5d 7d 10d 14d (default 7d)
@@ -125,6 +182,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     if argv.len() == 1 && argv[0] == "help" {
         return Ok(Command::Help);
     }
+    if matches!(argv[0].as_str(), "login" | "logout" | "status" | "whoami") {
+        return parse_account(&argv);
+    }
+    let argv = expand_short(argv);
     let mut direct = false;
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut expire: Option<String> = None;
@@ -440,6 +501,33 @@ mod tests {
         assert_eq!(p("--ai-help").unwrap(), Command::AiHelp);
         assert_eq!(p("help ai").unwrap(), Command::AiHelp);
         assert_eq!(p("help").unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn short_commands_equal_the_long_forms() {
+        let same = |short: &str, long: &str| assert_eq!(p(short).unwrap(), p(long).unwrap(), "{short}");
+        same("up a.txt b --expire 1d --json", "--direct-no-cli-ui --choose-file-directly a.txt b --expire 1d --json");
+        same("send a.txt --confirm ABC", "--direct-no-cli-ui --choose-file-directly a.txt --confirm ABC");
+        same("rm f_1 --confirm ABC", "--direct-no-cli-ui --delete f_1 --confirm ABC");
+        same("delete f_1 --force-unknown-id", "--direct-no-cli-ui --delete f_1 --force-unknown-id");
+        same("get https://tvfs.tomasekvalla.cz/x --out d", "--direct-no-cli-ui --download https://tvfs.tomasekvalla.cz/x --out d");
+        assert!(p("up").is_err());
+        assert!(p("rm").is_err());
+        // a path that only looks like a command still opens the interface
+        assert_eq!(p("./up").unwrap(), Command::Tui { theme: None, paths: vec![PathBuf::from("./up")] });
+    }
+
+    #[test]
+    fn account_commands() {
+        assert_eq!(p("login").unwrap(), Command::Login { user: None, password_stdin: false });
+        assert_eq!(p("login --user bob --password-stdin").unwrap(), Command::Login { user: Some("bob".into()), password_stdin: true });
+        assert_eq!(p("login --user=bob").unwrap(), Command::Login { user: Some("bob".into()), password_stdin: false });
+        assert!(p("login --user").is_err());
+        assert!(p("login --json").is_err());
+        assert_eq!(p("logout").unwrap(), Command::Logout);
+        assert_eq!(p("status --json").unwrap(), Command::Status { json: true });
+        assert_eq!(p("whoami").unwrap(), Command::Status { json: false });
+        assert!(p("logout --user x").is_err());
     }
 
     /// Every flag the parser accepts is described in both help texts (they were maintained by hand and drifted).
