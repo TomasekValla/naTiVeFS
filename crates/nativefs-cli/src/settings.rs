@@ -91,6 +91,8 @@ pub struct CliSettings {
     pub expiry_min: Option<u32>,
     /// Where downloads go (`None` = the Downloads folder, see `download::default_dir`).
     pub download_dir: Option<String>,
+    /// No "a new version was released" notice (and no daily check).
+    pub no_update_notice: bool,
 }
 
 fn path() -> Option<PathBuf> {

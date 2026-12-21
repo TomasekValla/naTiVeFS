@@ -37,6 +37,8 @@ pub enum Msg {
     Styled(String, Option<String>),
     /// What a link for the downloader holds.
     DlResolved(Result<crate::download::Plan, String>),
+    /// The newest release, when it is newer than this build.
+    Update(tvfs_core::update::LatestNotice),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +80,7 @@ pub enum Hit {
 }
 
 pub const MENU: [(&str, char); 6] = [("Upload files", 'u'), ("Recent uploads", 'r'), ("Download from a link", 'd'), ("Settings", 's'), ("Log out", 'l'), ("Quit", 'q')];
-pub const SETTINGS_ROWS: usize = 7;
+pub const SETTINGS_ROWS: usize = 8;
 
 /// Who asked for a folder from the file browser in folder mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,6 +315,8 @@ pub struct App {
     /// The file browser is choosing a folder for this; the upload browser waits in `saved_picker`.
     pub folder_for: Option<FolderFor>,
     pub saved_picker: Option<Picker>,
+    /// "A new version was released" (shown in the header and on the menu).
+    pub update_notice: Option<tvfs_core::update::LatestNotice>,
     pub next_status: Option<Instant>,
     /// Files given on the command line, opened once the user is logged in.
     pending_paths: Vec<PathBuf>,
@@ -369,12 +373,21 @@ impl App {
             dl_default_dir: None,
             folder_for: None,
             saved_picker: None,
+            update_notice: None,
             next_status: None,
             pending_paths: Vec::new(),
             clipboard: None,
         };
         if app.user.is_some() {
             app.refresh_status();
+        }
+        if crate::updates::enabled() {
+            let tx = app.tx.clone();
+            app.rt.spawn(async move {
+                if let Some(n) = crate::updates::latest(false).await.filter(|n| n.is_newer_than(env!("CARGO_PKG_VERSION"))) {
+                    let _ = tx.send(Msg::Update(n));
+                }
+            });
         }
         app
     }
@@ -483,6 +496,10 @@ impl App {
                     Err(e) => self.login.error = Some(e),
                 }
                 self.dirty = true;
+            }
+            Msg::Update(n) => {
+                self.toast(format!("naTiVeFS-CLI {} was released: see the menu.", n.version), false);
+                self.update_notice = Some(n);
             }
             Msg::Status(r) => {
                 self.status.checked = true;
@@ -1296,6 +1313,14 @@ impl App {
             3 => shared.auto_copy_prefer_tool = !shared.auto_copy_prefer_tool,
             4 => shared.auto_copy_image_styled = !shared.auto_copy_image_styled,
             5 => shared.tvfs_users_only = !shared.tvfs_users_only,
+            7 => {
+                self.cli.no_update_notice = !self.cli.no_update_notice;
+                self.cli.save();
+                if self.cli.no_update_notice {
+                    self.update_notice = None;
+                }
+                return;
+            }
             _ => {
                 if forward {
                     let start = crate::download::default_dir();

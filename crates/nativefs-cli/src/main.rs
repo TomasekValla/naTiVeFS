@@ -16,10 +16,12 @@ mod places;
 mod settings;
 #[cfg(feature = "tui")]
 mod tui;
+mod updates;
 
 use args::Command;
 
 fn main() {
+    updates::cleanup_old();
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
     // `--instance <server>`: another TVFS server for this run only (before anything talks to a server)
     let chosen = args::take_instance(&mut argv).and_then(|q| match q {
@@ -34,6 +36,9 @@ fn main() {
         }
         Ok(Command::Version) => {
             println!("naTiVeFS-cli {}{}", env!("CARGO_PKG_VERSION"), build_flavour());
+            if let Some(m) = updates::notice_now() {
+                println!("{m}");
+            }
             0
         }
         Ok(Command::AiHelp) => {
@@ -43,8 +48,19 @@ fn main() {
         Ok(Command::Login { user, password_stdin, instance }) => account::login(user, password_stdin, instance),
         Ok(Command::Instance(c)) => instances::run(c),
         Ok(Command::Logout) => account::logout(),
-        Ok(Command::Status { json }) => account::status(json),
-        Ok(Command::Agent(a)) => agent::run(a),
+        Ok(Command::Status { json }) => {
+            let code = account::status(json);
+            if let Some(m) = updates::notice_now() {
+                eprintln!("{m}");
+            }
+            code
+        }
+        Ok(Command::Update(c)) => updates::run(c),
+        Ok(Command::Agent(a)) => {
+            let code = agent::run(a);
+            updates::notice_after_command(code == agent::EXIT_FAILED);
+            code
+        }
         #[cfg(feature = "tui")]
         Ok(Command::Tui { theme, paths }) => tui::run(theme, paths),
         #[cfg(feature = "tui")]

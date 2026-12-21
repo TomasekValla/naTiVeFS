@@ -144,6 +144,15 @@ the exit code, and read stdout also when it is not 0. Running `naTiVeFS-cli` wit
 interface for people (with plain paths, `naTiVeFS-cli <path>...`, it opens on the upload options): you always use
 `up` / `rm` / `get` (without a terminal the interface exits with code 2 and this hint).
 
+## New versions
+
+A line on stderr starting with `Heads up: naTiVeFS-CLI <version> was released` means a newer version exists; it
+says how much it matters ("ships nothing that important", "still recommended" or "Please update soon") and what
+changed. After a failed command (exit 1) it is checked every time, because the newer version may fix the failure.
+Tell the user in one sentence, with that importance; never update on your own: `naTiVeFS-cli update` installs it
+only when the user asks. `naTiVeFS-cli update check --json` gives `status` (`update_available` / `up_to_date` /
+`unknown`), `latest`, `importance` and `summary`. The user can turn the notice off with `naTiVeFS-cli update off`.
+
 ## Setup for you (do this once)
 
 - Ask the user whether you should save this text (or a short summary) into your instructions or memory file

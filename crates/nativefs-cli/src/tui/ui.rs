@@ -360,6 +360,16 @@ fn draw_menu(app: &mut App, f: &mut Frame, body: Rect) {
         f.render_widget(Paragraph::new(line).style(if sel { Style::new().bg(app.theme.sel_bg) } else { Style::new() }), row);
         app.hits.push((row, Hit::Menu(i)));
     }
+    // a new release: the notice under the menu, wrapped, as far as the room goes
+    if let Some(n) = &app.update_notice {
+        let below = (body.y + body.height).saturating_sub(r.y + r.height + 1);
+        if below >= 2 {
+            let w = body.width.min(72);
+            let area = Rect::new(body.x + (body.width - w) / 2, r.y + r.height + 1, w, below.min(6));
+            let text = crate::updates::message_for(n, true);
+            f.render_widget(Paragraph::new(text).wrap(ratatui::widgets::Wrap { trim: true }).alignment(Alignment::Center).style(Style::new().fg(app.theme.accent2)), area);
+        }
+    }
 }
 
 fn draw_picker(app: &mut App, f: &mut Frame, body: Rect) {
@@ -867,6 +877,7 @@ fn draw_settings(app: &mut App, f: &mut Frame, body: Rect) {
             Some(d) => fit(d, 22),
             None => "automatic".to_owned(),
         }, "Enter chooses a folder; ← back to automatic (Downloads; on a phone its Download folder)"),
+        ("New-version notices", if app.cli.no_update_notice { "off" } else { "on" }.to_owned(), "a short note when a new naTiVeFS-CLI is released, and how much it matters"),
     ];
     for (i, (label, value, note)) in rows.iter().enumerate() {
         let rect = Rect::new(r.x + 2, r.y + 2 + i as u16 * 2, r.width.saturating_sub(4), 1);

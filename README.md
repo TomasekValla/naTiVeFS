@@ -45,6 +45,8 @@ curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -Headless
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/windows.ps1))) -HeadlessMini
 ```
+**Updating the headless client:** `nativefs-cli update` (or the install command again). A short notice says when a new version is out and how much it matters; `nativefs-cli update off` or the Settings screen turns it off.
+
 ## The idea
 
 TVFS keeps your files exactly as you uploaded them. naTiVeFS does the same on your side: it plays, reads and shows them with native tools, sends audio to your device untouched if you ask for it, and sits quietly in the tray when you don't need it. When nothing changes on screen, it draws nothing.

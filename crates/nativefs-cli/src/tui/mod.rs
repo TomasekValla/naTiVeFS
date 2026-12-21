@@ -212,7 +212,7 @@ pub(super) mod tests {
         let upload_dir = app.picker.dir.clone();
         let target = upload_dir.clone().unwrap().join("holiday-photos");
         app.screen = app::Screen::Settings;
-        app.settings_row = app::SETTINGS_ROWS - 1;
+        app.settings_row = 6;
         let settings = dump(&mut app, 100, 30);
         assert!(settings.contains("Download folder") && settings.contains("automatic"), "{settings}");
         app.choose_folder(app::FolderFor::Settings, target.clone());
@@ -236,6 +236,20 @@ pub(super) mod tests {
         assert!(d.contains("Home"), "{d}");
         if std::env::var_os("NATIVEFS_SHOW_DUMPS").is_some() {
             println!("{d}");
+        }
+    }
+
+    #[test]
+    fn a_new_release_shows_under_the_menu() {
+        let (mut app, _rt) = test_app();
+        app.screen = app::Screen::Menu;
+        app.update_notice = Some(tvfs_core::update::LatestNotice { version: "9.9.9".into(), importance: "optional".into(), summary: "It fixes the download folder.".into() });
+        for (w, h) in [(46, 40), (100, 40)] {
+            let d = dump(&mut app, w, h);
+            assert!(d.contains("9.9.9") && d.contains("Settings."), "{w}x{h}\n{d}");
+            if std::env::var_os("NATIVEFS_SHOW_DUMPS").is_some() {
+                println!("{d}");
+            }
         }
     }
 

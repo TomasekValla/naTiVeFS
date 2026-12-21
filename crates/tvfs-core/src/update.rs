@@ -305,3 +305,36 @@ mod tests {
         assert!(verify_signature(b"data", "sig", "").is_err());
     }
 }
+
+/// What the command line client reads to tell whether a newer version exists and how much it matters. The file
+/// lives in the repository (`install/latest.json`) and is updated with every release.
+pub const LATEST_NOTICE_URL: &str = "https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/latest.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct LatestNotice {
+    pub version: String,
+    /// `optional`, `recommended` or `important`.
+    #[serde(default)]
+    pub importance: String,
+    /// One or two sentences on what changed, for people and AI agents.
+    #[serde(default)]
+    pub summary: String,
+}
+
+impl LatestNotice {
+    /// Newer than `current` (a version string such as `1.4.1`).
+    pub fn is_newer_than(&self, current: &str) -> bool {
+        matches!((parse_tag(&self.version), parse_tag(current)), (Some(n), Some(c)) if n > c)
+    }
+}
+
+pub async fn fetch_latest_notice() -> Result<LatestNotice> {
+    Ok(http()?
+        .get(LATEST_NOTICE_URL)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}

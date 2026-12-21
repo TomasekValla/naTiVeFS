@@ -23,6 +23,15 @@ pub enum Command {
     Help,
     AiHelp,
     Version,
+    /// Update a headless build, or turn the new-version notice on / off.
+    Update(UpdateCmd),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum UpdateCmd {
+    Install,
+    Check { json: bool },
+    Notices(bool),
 }
 
 #[derive(Debug, PartialEq)]
@@ -223,6 +232,12 @@ Login without the interface (servers, SSH; for people, never for AI agents):
   naTiVeFS-cli logout                       removes the saved login (it is shared with the naTiVeFS app)
   naTiVeFS-cli status [--json]              who is logged in and where the login is stored
 
+Updates (a new version is announced with how much it matters; at most once a day after a command):
+  naTiVeFS-cli update                       install the newest version of this headless build (signature checked)
+  naTiVeFS-cli update check [--json]        is there a newer version, how important is it and what changed
+  naTiVeFS-cli update off | on              turn the new-version notice off / back on (also in the interface's Settings;
+                                            NATIVEFS_NO_UPDATE_CHECK=1 turns it off too). The naTiVeFS app updates itself.
+
 TVFS servers (the original TVFS is the default; a self-hosted TVFS is added by its address):
   naTiVeFS-cli login --instance <address>   log in to another TVFS server and use it from now on
   naTiVeFS-cli instance [list] [--json]     the saved servers, which one is used and where you are logged in
@@ -324,6 +339,17 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     }
     if argv[0] == "instance" || argv[0] == "instances" {
         return parse_instance(&argv);
+    }
+    if argv[0] == "update" {
+        return Ok(Command::Update(match argv[1..].iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            [] => UpdateCmd::Install,
+            ["check"] => UpdateCmd::Check { json: false },
+            ["check", "--json"] | ["--json"] => UpdateCmd::Check { json: true },
+            ["off"] => UpdateCmd::Notices(false),
+            ["on"] => UpdateCmd::Notices(true),
+            ["--help"] | ["-h"] => return Ok(Command::Help),
+            _ => return Err("usage: naTiVeFS-cli update [check [--json] | off | on]".into()),
+        }));
     }
     if argv[0] == "downloader" {
         return parse_downloader(&argv[1..]);
