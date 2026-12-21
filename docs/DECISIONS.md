@@ -100,3 +100,18 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   in `GET /api/hosts`; the original's hosts stay trusted for public links. Plain http is accepted only for addresses on
   the local network (tests at home); anything on the internet needs https. A server is saved only after it answers
   like TVFS (`/api/hosts`) or after a successful login.
+
+## Other 1.4 changes
+- Location in photos and videos: by default TVFS removes only the GPS position (camera, time and the rest stay); videos
+  up to 1 GB, in a low-priority queue on the server. "Keep" is an upload option (app, TUI, `--keep-location`).
+- Multi-file uploads show one progress block like the web: the whole batch, per-file bars, failed files with their
+  reason. Time left is the bytes left at the smoothed speed (no damping of the estimate), shown as "ETA", elapsed as
+  "TE", the size as "15 of 17 MB total".
+- Cancelling a batch in the app deletes the files it already uploaded and gives no batch link (all or nothing, after a
+  prompt). The CLI keeps them.
+- CLI downloader (`naTiVeFS-cli downloader`, `get --list | --pick | --zip`): a single file, a whole batch or the batch
+  as one ZIP from a link, no login needed for public links; full-screen and plain shell modes for scripts and agents.
+- TUI upload options follow the web: labelled switches with a hint; voice note (audio) and "written with AI"
+  (.txt / .md) are chosen per file. On a narrow terminal (a phone) the big logo slides instead of being cut.
+- Termux (Android): the installer picks the headless build and `$PREFIX/bin`; the static build looks up DNS itself
+  where `/etc/resolv.conf` is missing.
