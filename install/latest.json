@@ -1,5 +1,5 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "importance": "optional",
-  "summary": "It fixes the download folder and things on Termux (phone storage, clipboard)."
+  "summary": "It adds this new-version notice and the update command."
 }
