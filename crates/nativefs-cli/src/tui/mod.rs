@@ -246,7 +246,7 @@ pub(super) mod tests {
         app.dl.phase = dl::DlPhase::Running;
         let s = dump(&mut app, 110, 40);
         assert!(s.contains("12.0 MB/s · 101 Mbps"), "{s}");
-        assert!(s.contains("~1 min left") && s.contains("TE") && s.contains("8 s"), "{s}");
+        assert!(s.contains("1m 15s") && s.contains("ETA") && s.contains("TE") && s.contains("8s"), "{s}");
         app.dl.phase = dl::DlPhase::Choose;
         let s = dump(&mut app, 110, 40);
         assert!(s.contains("All 3 files") && s.contains("Everything as one ZIP") && s.contains("notes.md"), "{s}");
@@ -274,7 +274,7 @@ pub(super) mod tests {
         app.result.elapsed = 1.5;
         app.screen = app::Screen::Result;
         all.push_str(&dump(&mut app, 100, 30));
-        assert!(all.contains("(default)") && all.contains("FAILED") && all.contains("Link expires after") && all.contains("Uploading"), "{all}");
+        assert!(all.contains("(default)") && all.contains("FAILED") && all.contains("Expires after:") && all.contains("Uploading"), "{all}");
         app.recent.entries = vec![tvfs_core::models::SyncEntry { id: "1".into(), name: "photo.png".into(), link: "https://x/p.png".into(), category: "image".into(), size: 1234567, uploaded_at: None, expires_at: Some(crate::common::now_ms() + 86_400_000), thumbnail: None, voice_note: false, expired: false, removed_early: false }];
         app.screen = app::Screen::Recent;
         all.push_str(&dump(&mut app, 100, 30));

@@ -11,7 +11,6 @@ pub struct BatchClock {
     idle_s: f64,
     start_t: Option<f64>,
     ewma: Option<f64>,
-    eta: Option<f64>,
 }
 
 /// What the block shows after one tick.
@@ -69,17 +68,8 @@ impl BatchClock {
         let mut left_s = None;
         if let Some(speed) = self.ewma.filter(|s| *s > 0.0) {
             if !idle && active_s >= 3.0 && sent >= 2 * 1024 * 1024 {
-                let raw = total.saturating_sub(sent) as f64 / speed + unfinished as f64 * 0.3 + 1.0;
-                let next = match self.eta {
-                    None => raw,
-                    Some(prev) => {
-                        let counted = (prev - dt).max(0.0);
-                        // rises slowly (one slow moment is not a trend), falls faster
-                        counted + (raw - counted) * if raw > counted { 0.08 } else { 0.3 }
-                    }
-                };
-                self.eta = Some(next);
-                left_s = Some(next);
+                // TVFS's ETA: the exact time for the bytes left at the smoothed speed, plus a moment of server work per file
+                left_s = Some(total.saturating_sub(sent) as f64 / speed + unfinished as f64 * 0.3);
             }
         }
 
@@ -93,35 +83,14 @@ impl BatchClock {
     }
 }
 
-/// "~45 s left": rounded so it does not twitch (5 s steps under a minute, whole minutes under an hour).
+/// "ETA: 1m 23s": TVFS's exact time left, in the same format as the single-file upload.
 pub fn left_text(s: f64) -> String {
-    if s < 10.0 {
-        "a few seconds left".into()
-    } else if s < 60.0 {
-        format!("~{} s left", ((s / 5.0).ceil() * 5.0) as u64)
-    } else if s < 3600.0 {
-        format!("~{} min left", (s / 60.0).round() as u64)
-    } else {
-        let mut h = (s / 3600.0).floor() as u64;
-        let mut m = ((s % 3600.0) / 60.0).round() as u64;
-        if m == 60 {
-            h += 1;
-            m = 0;
-        }
-        if m == 0 { format!("~{h} h left") } else { format!("~{h} h {m} min left") }
-    }
+    format!("ETA: {}", crate::fmt::fmt_time(s))
 }
 
-/// "36 s", "2 min 5 s", "1 h 4 min".
+/// "36s", "2m 5s", "1h 4m": the elapsed time (TE), formatted like the ETA.
 pub fn elapsed_text(s: f64) -> String {
-    let s = s.max(0.0) as u64;
-    if s < 60 {
-        format!("{s} s")
-    } else if s < 3600 {
-        format!("{} min {} s", s / 60, s % 60)
-    } else {
-        format!("{} h {} min", s / 3600, (s % 3600) / 60)
-    }
+    crate::fmt::fmt_time(s.max(0.0).floor())
 }
 
 /// "73 MB", "1.9 GB", "640 KB": short sizes for the batch block.
@@ -159,33 +128,27 @@ mod tests {
         }
         let speed = v.speed_bps.unwrap() / MB as f64;
         assert!((speed - 2.0).abs() < 0.05, "{speed}");
-        // 60 MB left at 2 MB/s + 5 files * 0.3 s + 1 s
+        // 60 MB left at 2 MB/s + 5 files * 0.3 s
         let l = v.left_s.unwrap();
-        assert!((l - 32.5).abs() < 2.0, "{l}");
+        assert!((l - 31.5).abs() < 2.0, "{l}");
         // it only counts down
         assert!(lefts.windows(2).all(|w| w[1] <= w[0] + 0.01), "{lefts:?}");
         assert!(!v.stalled);
     }
 
     #[test]
-    fn a_slow_moment_barely_moves_the_estimate() {
+    fn the_estimate_is_the_bytes_left_at_the_smoothed_speed() {
         let mut c = BatchClock::new();
         let (mut t, mut sent) = (0.0, 0);
         c.tick(t, sent, 200 * MB, 2, false, true);
+        let mut v = c.tick(t, sent, 200 * MB, 2, false, true);
         for _ in 0..20 {
             t += 0.5;
             sent += MB;
-            c.tick(t, sent, 200 * MB, 2, false, true);
+            v = c.tick(t, sent, 200 * MB, 2, false, true);
         }
-        let before = c.tick(t + 0.5, sent + MB, 200 * MB, 2, false, true).left_s.unwrap();
-        t += 0.5;
-        sent += MB;
-        // one second with nothing sent
-        t += 0.5;
-        c.tick(t, sent, 200 * MB, 2, false, true);
-        t += 0.5;
-        let after = c.tick(t, sent, 200 * MB, 2, false, true).left_s.unwrap();
-        assert!(after < before * 1.1, "{before} -> {after}");
+        let exact = (200 * MB - sent) as f64 / v.speed_bps.unwrap() + 2.0 * 0.3;
+        assert!((v.left_s.unwrap() - exact).abs() < 1e-6, "{:?} vs {exact}", v.left_s);
     }
 
     #[test]
@@ -221,13 +184,12 @@ mod tests {
 
     #[test]
     fn texts() {
-        assert_eq!(left_text(4.0), "a few seconds left");
-        assert_eq!(left_text(41.0), "~45 s left");
-        assert_eq!(left_text(130.0), "~2 min left");
-        assert_eq!(left_text(3600.0 + 59.8 * 60.0), "~2 h left");
-        assert_eq!(left_text(5000.0), "~1 h 23 min left");
-        assert_eq!(elapsed_text(36.4), "36 s");
-        assert_eq!(elapsed_text(125.0), "2 min 5 s");
+        assert_eq!(left_text(4.0), "ETA: 4s");
+        assert_eq!(left_text(41.0), "ETA: 41s");
+        assert_eq!(left_text(130.0), "ETA: 2m 10s");
+        assert_eq!(left_text(5000.0), "ETA: 1h 23m");
+        assert_eq!(elapsed_text(36.4), "36s");
+        assert_eq!(elapsed_text(125.0), "2m 5s");
         assert_eq!(short_size(73 * MB + 100), "73 MB");
         assert_eq!(short_size(1946 * MB), "1.9 GB");
         assert_eq!(short_size(500), "500 B");

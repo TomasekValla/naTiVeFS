@@ -798,8 +798,12 @@ fn render_batch(ui: &MainWindow, shared: &Arc<Shared>, s: &Snapshot) {
     let pct = if finishing { 100 } else { ((frac * 100.0).floor() as u32).min(99) };
     ui.set_prog_frac(if finishing { 1.0 } else { frac.min(0.995) as f32 });
     ui.set_prog_pct(format!("{pct}%").into());
-    ui.set_prog_sent(short_size(sent).into());
-    ui.set_prog_of(format!("of {}", short_size(total)).into());
+    // "15 of 17 MB total": the unit is written once when both sides share it
+    let (sent_t, total_t) = (short_size(sent), short_size(total));
+    let same_unit = sent_t.rsplit(' ').next() == total_t.rsplit(' ').next();
+    let sent_t = if same_unit { sent_t.rsplit_once(' ').map_or(sent_t.clone(), |(n, _)| n.to_owned()) } else { sent_t };
+    ui.set_prog_sent(sent_t.into());
+    ui.set_prog_of(format!("of {total_t} total").into());
     let mbs = view.speed_bps.map(|b| b / (1024.0 * 1024.0));
     let left = view.left_s.map(left_text);
     let (left_t, speed_t) = if finishing {
@@ -808,14 +812,15 @@ fn render_batch(ui: &MainWindow, shared: &Arc<Shared>, s: &Snapshot) {
         (String::new(), String::new())
     } else {
         match (&left, mbs) {
-            (Some(l), Some(m)) => (l.clone(), format!("· {}", fmt_speed_mbs(m))),
+            // the web's single-file line: "3.0 MB/s • ETA: 20s"
+            (Some(l), Some(m)) => (String::new(), format!("{} \u{2022} {l}", fmt_speed_mbs(m))),
             (None, Some(m)) => (String::new(), fmt_speed_mbs(m)),
             _ => (String::new(), "measuring speed…".to_string()),
         }
     };
     ui.set_prog_left(left_t.into());
     ui.set_prog_speed(speed_t.into());
-    ui.set_prog_te(format!("Elapsed {}", elapsed_text(view.active_s)).into());
+    ui.set_prog_te(format!("TE: {}", elapsed_text(view.active_s)).into());
     ui.set_prog_mbps(view.avg_bps.map_or("avg --".to_string(), |a| format!("avg {}", fmt_speed_mbs(a / (1024.0 * 1024.0)))).into());
     ui.set_prog_avg(mbs.map_or("-- Mbps".to_string(), fmt_speed_mbps).into());
     let light = ui.global::<crate::Palette>().get_light();

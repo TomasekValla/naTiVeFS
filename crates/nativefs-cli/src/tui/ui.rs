@@ -11,7 +11,7 @@ use tvfs_core::upload::{Phase, RunStatus};
 use super::app::*;
 use super::dl::DlPhase;
 use crate::download::{speed_text, Choice, FileState};
-use tvfs_core::upload::clock::{elapsed_text, left_text};
+use tvfs_core::upload::clock::elapsed_text;
 use super::picker::Kind;
 use crate::expiry;
 
@@ -41,9 +41,45 @@ fn big_rows(word: &str) -> [String; 7] {
     std::array::from_fn(|r| word.chars().map(|c| glyph(c)[r]).collect())
 }
 
-/// The big logo shrinks with the terminal: the full name, then "naTiVeFS", then "TVFS"; narrower than that, one line.
-const BIG_WORDS: [&str; 3] = ["naTiVeFS-CLI", "naTiVeFS", "TVFS"];
-const BIG_MIN_WIDTH: u16 = 4 + 34; // indent + "TVFS"
+const LOGO: &str = "naTiVeFS-CLI";
+
+/// The header's height: the big logo when the terminal is tall enough (on a narrow one, a phone, it slides), else
+/// the name on one line.
+fn logo_kind(width: u16, height: u16) -> u16 {
+    if height >= 26 && width >= 30 {
+        8
+    } else {
+        1
+    }
+}
+
+/// How far the big logo is slid on a terminal narrower than it: it rests at the start, slides to the end, rests and
+/// slides back, for a few rounds after each screen change, then stays at the start (no redraws while idle).
+fn logo_offset(app: &mut App, overflow: usize) -> usize {
+    if overflow == 0 {
+        return 0;
+    }
+    const REST: usize = 14; // steps standing still at each end
+    const ROUNDS: usize = 3;
+    let travel = overflow.div_ceil(2); // two columns per step
+    let round = 2 * (REST + travel);
+    let step = (app.marquee_start.elapsed().as_millis() / crate::tui::app::MARQUEE_STEP_MS as u128) as usize;
+    if step >= ROUNDS * round {
+        return 0;
+    }
+    app.marquee_active = true;
+    let p = step % round;
+    let off = if p < REST {
+        0
+    } else if p < REST + travel {
+        (p - REST) * 2
+    } else if p < 2 * REST + travel {
+        overflow
+    } else {
+        overflow.saturating_sub((p - 2 * REST - travel) * 2)
+    };
+    off.min(overflow)
+}
 
 /// Cut a string to a display width, with an ellipsis.
 pub fn fit(s: &str, w: usize) -> String {
@@ -88,9 +124,8 @@ pub fn draw(app: &mut App, f: &mut Frame) {
         f.render_widget(p, centered(area, area.width, 2));
         return;
     }
-    let tall = area.height >= 26;
-    // the big shadowed logo when there is room for it (and the screens below it), else one line
-    let head_h = if tall && area.width >= BIG_MIN_WIDTH { 8 } else { 1 };
+    // the big shadowed logo when there is room for it (and the screens below it), the small one on a phone, else one line
+    let head_h = logo_kind(area.width, area.height);
     let [head, status, body, foot] = Layout::vertical([Constraint::Length(head_h), Constraint::Length(1), Constraint::Min(5), Constraint::Length(1)]).areas(area);
     draw_header(app, f, head);
     draw_status(app, f, status);
@@ -132,22 +167,23 @@ fn draw_back(app: &mut App, f: &mut Frame, r: Rect) {
     app.hits.push((r, Hit::Back));
 }
 
-fn draw_header(app: &App, f: &mut Frame, r: Rect) {
-    let t = &app.theme;
+fn draw_header(app: &mut App, f: &mut Frame, r: Rect) {
+    let t = app.theme.clone();
+    let t = &t;
     let version = Line::styled(format!("v{}  ·  TVFS", env!("CARGO_PKG_VERSION")), Style::new().fg(t.dim));
     if r.height >= 8 {
         // one empty row above, so the logo never touches the terminal's top edge
         let r = Rect::new(r.x, r.y + 1, r.width, r.height - 1);
-        let fits = |w: &str| big_rows(w)[0].chars().count() as u16 + 4 <= r.width;
-        let word = BIG_WORDS.iter().copied().find(|w| fits(w)).unwrap_or("TVFS");
-        let rows = big_rows(word);
+        let rows = big_rows(LOGO);
         let logo_w = rows[0].chars().count();
         let total = logo_w.max(1) as f32;
+        let avail = (r.width as usize).saturating_sub(4);
+        let off = logo_offset(app, logo_w.saturating_sub(avail));
         let lines: Vec<Line> = rows
             .iter()
             .map(|row| {
                 let mut v = vec![Span::raw("  ")];
-                v.extend(row.chars().enumerate().map(|(i, c)| {
+                v.extend(row.chars().enumerate().skip(off).take(avail).map(|(i, c)| {
                     let x = i as f32 / total;
                     let style = if c == '█' {
                         Style::new().fg(t.grad(x)).add_modifier(Modifier::BOLD)
@@ -167,7 +203,7 @@ fn draw_header(app: &App, f: &mut Frame, r: Rect) {
         }
         f.render_widget(Paragraph::new(tag).alignment(Alignment::Right), Rect::new(r.x, r.y, r.width.saturating_sub(2), r.height));
     } else {
-        let name = "naTiVeFS-CLI";
+        let name = LOGO;
         let total = name.chars().count() as f32;
         let mut spans = vec![Span::raw("  ")];
         for (i, c) in name.chars().enumerate() {
@@ -211,11 +247,11 @@ fn draw_footer(app: &App, f: &mut Frame, r: Rect) {
         Screen::Login => &[("Tab", "switch field"), ("Enter", "log in"), ("^D", "download a link, no login"), ("Esc", "quit")],
         Screen::Menu => &[("↑↓", "move"), ("Enter", "open"), ("u r d s l q", "shortcuts")],
         Screen::Picker => &[("type", "filter"), ("Space", "select"), ("Enter", "open"), ("Tab", "continue"), ("^O", "system dialog"), ("Esc/←", "back")],
-        Screen::Options => &[("←→", "change"), ("↑↓", "row"), ("Enter", "start upload"), ("Esc/⌫", "back")],
+        Screen::Options => &[("←→", "change"), ("↑↓", "row"), ("Enter", "start upload"), ("Esc", "back")],
         Screen::Uploading => &[("p", "pause"), ("c", "cancel")],
         Screen::Result => &[("↑↓", "move"), ("Enter", "copy"), ("o", "open"), ("n", "new upload"), ("m/←", "menu")],
         Screen::Recent => &[("↑↓", "move"), ("Enter", "copy"), ("l/s", "plain/styled"), ("o", "open"), ("r", "refresh"), ("d", "delete"), ("Esc/←", "back")],
-        Screen::Settings => &[("↑↓", "move"), ("Enter/←→", "change"), ("Esc/⌫", "back")],
+        Screen::Settings => &[("↑↓", "move"), ("Enter/←→", "change"), ("Esc", "back")],
         Screen::SystemPick => &[("Enter", "choose files"), ("f", "choose a folder"), ("t", "terminal browser"), ("Esc/←", "back")],
         Screen::Download => match app.dl.phase {
             DlPhase::Link => &[("type/paste", "the link"), ("Enter", "open it"), ("^U", "clear"), ("Esc", "back")],
@@ -238,11 +274,28 @@ fn draw_footer(app: &App, f: &mut Frame, r: Rect) {
         f.render_widget(Paragraph::new(Line::from(spans)), r);
         return;
     }
-    let mut spans = vec![Span::raw(" ")];
-    for (k, d) in hints {
-        spans.push(Span::styled(*k, Style::new().fg(t.accent).add_modifier(Modifier::BOLD)));
-        spans.push(Span::styled(format!(" {d}   "), Style::new().fg(t.dim)));
-    }
+    // on a narrow terminal (a phone) the hints tighten instead of being cut: smaller gaps, then one word per hint,
+    // then the keys alone
+    let w = r.width as usize;
+    let build = |gap: usize, words: Option<usize>| -> Vec<Span<'static>> {
+        let mut spans = vec![Span::raw(" ")];
+        for (k, d) in hints {
+            spans.push(Span::styled(k.to_string(), Style::new().fg(t.accent).add_modifier(Modifier::BOLD)));
+            let d: String = match words {
+                Some(0) => String::new(),
+                Some(n) => format!(" {}", d.split(' ').take(n).collect::<Vec<_>>().join(" ")),
+                None => format!(" {d}"),
+            };
+            spans.push(Span::styled(format!("{d}{}", " ".repeat(gap)), Style::new().fg(t.dim)));
+        }
+        spans
+    };
+    let len = |v: &[Span]| v.iter().map(|s| s.content.chars().count()).sum::<usize>();
+    let spans = [(3, None), (2, None), (2, Some(1)), (2, Some(0))]
+        .into_iter()
+        .map(|(g, wd)| build(g, wd))
+        .find(|v| len(v) - 2 <= w)
+        .unwrap_or_else(|| build(1, Some(0)));
     f.render_widget(Paragraph::new(Line::from(spans)), r);
 }
 
@@ -363,72 +416,188 @@ fn draw_picker(app: &mut App, f: &mut Frame, body: Rect) {
 
 fn draw_options(app: &mut App, f: &mut Frame, body: Rect) {
     let t = app.theme.clone();
-    let r = centered(body, 90, body.height.min(24));
+    let n_files = app.opts.files.len();
+    let total: u64 = app.opts.files.iter().map(|x| x.size).sum();
+    let users_only = app.opts.users_only;
+    let too_many = users_only && n_files > tvfs_core::upload::PROTECTED_MAX_FILES;
+    let kinds = app.opts.kinds();
+    let n_file_rows = kinds.iter().filter(|k| matches!(k, OptKind::File(_))).count();
+    let n_sections = kinds.len() - n_file_rows - 1;
+    let w = (body.width.min(90) as usize).saturating_sub(6);
+    // the expiry chips take one row when they fit, else two (or more on a phone)
+    let chip_w: Vec<usize> = expiry::LABELS.iter().map(|l| l.chars().count() + 3).collect();
+    let chip_rows = {
+        let (mut rows, mut x) = (1, 2);
+        for cw in &chip_w {
+            if x + cw > w && x > 2 {
+                rows += 1;
+                x = 2;
+            }
+            x += cw;
+        }
+        rows
+    };
+    // a section whose choices do not fit beside its label (a phone) takes a second line
+    let titles = |k: &OptKind| match k {
+        OptKind::Access => "Who can open:",
+        OptKind::Location => "Location in photos and videos:",
+        OptKind::Names => "File names:",
+        _ => "",
+    };
+    let wrapped = kinds
+        .iter()
+        .filter(|k| matches!(k, OptKind::Access | OptKind::Location | OptKind::Names))
+        .filter(|k| 3 + titles(k).chars().count() + app.opts.choices(**k).iter().map(|c| c.chars().count() + 2).sum::<usize>() > w)
+        .count();
+    // under the file list: blank, label, chips, per section (blank, label + switch, hint), blank, warnings, Enter;
+    // a terminal too short for that drops the blanks and hints (compact)
+    let fixed_for = |compact: bool| {
+        let gap = usize::from(!compact);
+        gap + 1 + chip_rows + n_sections * (1 + 2 * gap) + wrapped + gap + usize::from(too_many) + usize::from(users_only && app.opts.has_audio()) + 1 + 1
+    };
+    let compact = 1 + n_files.min(1) + fixed_for(false) + 3 > body.height as usize;
+    let fixed = fixed_for(compact);
+    // as tall as what it shows, never the whole screen
+    let want = 1 + n_files.min(6) + fixed;
+    let r = centered(body, 90, (want as u16 + 3).min(body.height));
     f.render_widget(panel(app, "Upload options"), r);
     let inner = Rect::new(r.x + 3, r.y + 2, r.width.saturating_sub(6), r.height.saturating_sub(3));
     let w = inner.width as usize;
-    let n_files = app.opts.files.len();
-    let total: u64 = app.opts.files.iter().map(|x| x.size).sum();
-    let audio = app.opts.has_audio();
-    let users_only = app.opts.users_only;
-    let too_many = users_only && n_files > tvfs_core::upload::PROTECTED_MAX_FILES;
-    // the 12 expiry chips take one row when they fit, else two
-    let chip_total: usize = expiry::LABELS.iter().map(|l| l.chars().count() + 3).sum();
-    let chip_rows = if chip_total <= w { 1 } else { 2 };
-    // everything below the file list is fixed: label, chips, blank, toggles, warning(s), Enter row
-    let fixed = 1 + 1 + 1 + chip_rows + 1 + app.opts.rows() + 1 + usize::from(too_many) + 1;
-    let room = (inner.height as usize).saturating_sub(fixed).min(5);
-    let mut lines = vec![Line::from(vec![Span::styled(format!("{n_files} file(s), {}", fmt_bytes(total)), Style::new().fg(t.text).add_modifier(Modifier::BOLD))])];
-    let shown = if n_files <= room { n_files } else { room.saturating_sub(1) };
-    for fl in app.opts.files.iter().take(shown) {
-        lines.push(Line::styled(format!("  {}", fit(&fl.share_path(), w.saturating_sub(4))), Style::new().fg(t.dim)));
-    }
-    if n_files > shown && room > 0 {
-        lines.push(Line::styled(format!("  … and {} more", n_files - shown), Style::new().fg(t.dim)));
-    }
-    lines.push(Line::raw(""));
-    let label_style = |row: usize| if app.opts.row == row { Style::new().fg(t.accent2).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.dim) };
-    lines.push(Line::styled("Link expires after", label_style(0)));
-    let per_row = expiry::LABELS.len().div_ceil(chip_rows);
+    let room = (inner.height as usize).saturating_sub(fixed + 1).min(6);
     let mut hits: Vec<(Rect, Hit)> = Vec::new();
-    for (row_i, chunk) in expiry::LABELS.chunks(per_row).enumerate() {
-        let y = inner.y + lines.len() as u16;
-        let mut spans = vec![];
-        let mut x = inner.x;
-        for (j, l) in chunk.iter().enumerate() {
-            let i = row_i * per_row + j;
-            let text = format!(" {l} ");
-            let cw = text.chars().count() as u16;
-            let sel = app.opts.expiry == i;
-            spans.push(Span::styled(text, if sel { Style::new().bg(t.accent).fg(t.bg).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.text) }));
-            spans.push(Span::raw(" "));
+    // like the web's option sections: "Label:" in the accent when focused, the choices as pills, a short hint below
+    let label = |row: usize, text: &str| -> Vec<Span<'static>> {
+        let focus = app.opts.row == row;
+        vec![
+            Span::styled(if focus { "› " } else { "  " }, Style::new().fg(t.accent2)),
+            Span::styled(text.to_owned(), if focus { Style::new().fg(t.accent2).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.text) }),
+        ]
+    };
+    let pill = |text: &str, on: bool, enabled: bool| -> Span<'static> {
+        let style = if on && enabled {
+            Style::new().bg(t.accent).fg(t.bg).add_modifier(Modifier::BOLD)
+        } else if on {
+            Style::new().bg(t.border).fg(t.dim)
+        } else {
+            Style::new().fg(if enabled { t.text } else { t.dim })
+        };
+        Span::styled(format!(" {text} "), style)
+    };
+    // the choices of one row as pills at x, each one clickable
+    let pills = |hits: &mut Vec<(Rect, Hit)>, row: usize, choices: &[&str], at: usize, enabled: bool, x0: u16, y: u16| -> Vec<Span<'static>> {
+        let mut x = x0;
+        let mut out = Vec::new();
+        for (ci, c) in choices.iter().enumerate() {
+            let sp = pill(c, ci == at, enabled);
+            let cw = sp.content.chars().count() as u16;
             if x + cw <= inner.x + inner.width {
-                hits.push((Rect::new(x, y, cw, 1), Hit::Expiry(i)));
+                hits.push((Rect::new(x, y, cw, 1), Hit::OptSet(row, ci)));
             }
-            x += cw + 1;
+            x += cw;
+            out.push(sp);
         }
+        out
+    };
+    let mut lines = vec![Line::from(vec![Span::styled(format!("{n_files} file(s), {}", fmt_bytes(total)), Style::new().fg(t.text).add_modifier(Modifier::BOLD))])];
+    // the file list; audio and text files carry their own choice like on the web. With more files than room, the
+    // window follows the focused file.
+    let focus_file = match kinds.get(app.opts.row) {
+        Some(OptKind::File(i)) => *i,
+        _ => 0,
+    };
+    let fit_n = if n_files <= room { n_files } else { room.saturating_sub(1) };
+    let start = if n_files <= room { 0 } else { focus_file.saturating_sub(fit_n.saturating_sub(1)).min(n_files - fit_n) };
+    for (fi, fl) in app.opts.files.iter().enumerate().skip(start).take(fit_n) {
+        let y = inner.y + lines.len() as u16;
+        let row = kinds.iter().position(|k| *k == OptKind::File(fi));
+        let Some(row) = row else {
+            lines.push(Line::styled(format!("  {}", fit(&fl.share_path(), w.saturating_sub(2))), Style::new().fg(t.dim)));
+            continue;
+        };
+        let k = OptKind::File(fi);
+        let choices = app.opts.choices(k);
+        let at = app.opts.index(k);
+        let voice_off = crate::common::is_audio(fl) && users_only;
+        let pw: usize = choices.iter().map(|c| c.chars().count() + 2).sum();
+        let name_w = w.saturating_sub(pw + 3).max(8);
+        let name = fit(&fl.share_path(), name_w);
+        let mut spans = label(row, &name);
+        let used = 2 + name.chars().count();
+        let pad = w.saturating_sub(used + pw).max(1);
+        spans.push(Span::raw(" ".repeat(pad)));
+        hits.push((Rect::new(inner.x, y, used as u16, 1), Hit::OptRow(row)));
+        let x0 = inner.x + (used + pad) as u16;
+        spans.extend(pills(&mut hits, row, choices, at, !voice_off, x0, y));
         lines.push(Line::from(spans));
     }
-    lines.push(Line::raw(""));
-    let toggle = |on: bool| if on { Span::styled("[x] ", Style::new().fg(t.good)) } else { Span::styled("[ ] ", Style::new().fg(t.dim)) };
-    let y_opt = inner.y + lines.len() as u16;
-    lines.push(Line::from(vec![toggle(app.opts.anonymize), Span::styled("Anonymize file names (random name, same extension)", label_style(1))]));
-    lines.push(Line::from(vec![toggle(users_only), Span::styled("TVFS Users Only (only logged-in users can open the link)", label_style(2))]));
-    if audio {
-        let mut v = vec![toggle(app.opts.voice_note && !users_only), Span::styled("Upload as voice note", label_style(3))];
-        if users_only {
-            v.push(Span::styled("  (public uploads only)", Style::new().fg(t.dim)));
+    if n_files > fit_n && room > 0 {
+        lines.push(Line::styled(format!("  … {} more (↑↓ scrolls)", n_files - fit_n), Style::new().fg(t.dim)));
+    }
+    let ex_row = app.opts.expiry_row();
+    if !compact {
+        lines.push(Line::raw(""));
+    }
+    lines.push(Line::from(label(ex_row, "Expires after:")));
+    let mut y = inner.y + lines.len() as u16;
+    let mut spans = vec![Span::raw("  ")];
+    let mut x = 2usize;
+    for (i, l) in expiry::LABELS.iter().enumerate() {
+        if x + chip_w[i] > w && x > 2 {
+            lines.push(Line::from(std::mem::replace(&mut spans, vec![Span::raw("  ")])));
+            y += 1;
+            x = 2;
         }
-        lines.push(Line::from(v));
+        let sp = pill(l, app.opts.expiry == i, true);
+        let cw = sp.content.chars().count();
+        hits.push((Rect::new(inner.x + x as u16, y, cw as u16, 1), Hit::Expiry(i)));
+        spans.push(sp);
+        spans.push(Span::raw(" "));
+        x += cw + 1;
     }
-    if let Some(row) = app.opts.location_row() {
-        lines.push(Line::from(vec![
-            toggle(app.opts.keep_location),
-            Span::styled("Keep the GPS location in photos and videos (removed by default)", label_style(row)),
-        ]));
+    lines.push(Line::from(spans));
+    for (row, kind) in kinds.iter().enumerate() {
+        let (title, hint) = match kind {
+            OptKind::Access => (
+                "Who can open:",
+                if users_only { "Only people logged in to TVFS can open it (they log in on the link's page)." } else { "Anyone who has the link can open it." },
+            ),
+            OptKind::Location => (
+                "Location in photos and videos:",
+                if app.opts.keep_location { "The GPS position stays in the files." } else { "The GPS position is removed on the server; the camera, time and the rest stay. Videos up to 1 GB." },
+            ),
+            OptKind::Names => ("File names:", if app.opts.anonymize { "Random names, same extensions." } else { "The files keep their names." }),
+            OptKind::Expiry | OptKind::File(_) => continue,
+        };
+        if !compact {
+            lines.push(Line::raw(""));
+        }
+        let y = inner.y + lines.len() as u16;
+        let choices = app.opts.choices(*kind);
+        let mut spans = label(row, title);
+        let lw: usize = spans.iter().map(|s| s.content.chars().count()).sum::<usize>() + 1;
+        spans.push(Span::raw(" "));
+        hits.push((Rect::new(inner.x, y, lw as u16, 1), Hit::OptRow(row)));
+        let pw: usize = choices.iter().map(|c| c.chars().count() + 2).sum();
+        if lw + pw <= w {
+            spans.extend(pills(&mut hits, row, choices, app.opts.index(*kind), true, inner.x + lw as u16, y));
+            lines.push(Line::from(spans));
+        } else {
+            // a narrow terminal (a phone): the choices go on their own line under the label
+            lines.push(Line::from(spans));
+            let y2 = inner.y + lines.len() as u16;
+            let mut sp2 = vec![Span::raw("  ")];
+            sp2.extend(pills(&mut hits, row, choices, app.opts.index(*kind), true, inner.x + 2, y2));
+            lines.push(Line::from(sp2));
+        }
+        if !compact {
+            lines.push(Line::styled(format!("  {}", fit(hint, w.saturating_sub(2))), Style::new().fg(t.dim)));
+        }
     }
-    for i in 0..app.opts.rows() - 1 {
-        hits.push((Rect::new(inner.x, y_opt + i as u16, inner.width, 1), Hit::OptRow(i + 1)));
+    if users_only && app.opts.has_audio() {
+        lines.push(Line::styled(fit("  Voice notes are for public uploads only.", w), Style::new().fg(t.dim)));
+    }
+    if !compact {
+        lines.push(Line::raw(""));
     }
     // the warnings come before the Enter row, so they are never the part that gets cut off on a small terminal
     if too_many {
@@ -437,7 +606,7 @@ fn draw_options(app: &mut App, f: &mut Frame, body: Rect) {
     if !users_only {
         lines.push(Line::styled(fit("The link will be public: anyone with it can open the file.", w), Style::new().fg(t.warn)));
     } else {
-        lines.push(Line::raw(""));
+        lines.push(Line::styled(fit("Only people logged in to TVFS can open the link.", w), Style::new().fg(t.dim)));
     }
     lines.push(Line::from(vec![Span::styled(" Enter ", Style::new().bg(t.accent2).fg(t.bg).add_modifier(Modifier::BOLD)), Span::styled("  start the upload", Style::new().fg(t.text))]));
     // clickable areas only where something is drawn
@@ -704,7 +873,14 @@ fn draw_settings(app: &mut App, f: &mut Frame, body: Rect) {
 
 fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
     let t = app.theme.clone();
-    let r = centered(body, 96, body.height);
+    // as tall as what the phase shows, never the whole screen
+    let files = app.dl.snapshot().map_or(0, |s| s.files.len());
+    let want: u16 = match app.dl.phase {
+        DlPhase::Link | DlPhase::Resolving => 9,
+        DlPhase::Choose => 2 + app.dl.rows().len().min(30) as u16,
+        DlPhase::Running | DlPhase::Done => 11 + files.min(12) as u16 + 2,
+    };
+    let r = centered(body, 96, (want + 3).min(body.height));
     let title = match app.dl.phase {
         DlPhase::Link | DlPhase::Resolving => "Download from a link".to_owned(),
         DlPhase::Choose => app.dl.plan.as_ref().map(|p| format!("What to download: {}", p.what)).unwrap_or_default(),
@@ -822,12 +998,12 @@ fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
             let cell = |label: &str, value: String, color| vec![Span::styled(format!("{label:<8}"), Style::new().fg(t.dim)), Span::styled(pad_right(&value, 26), Style::new().fg(color))];
             let speed = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.speed_bps).map_or(dash.clone(), speed_text) } else { dash.clone() };
             let avg = v.and_then(|v| v.avg_bps).map_or(dash.clone(), speed_text);
-            let left = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.left_s).map_or(dash.clone(), left_text) } else { "done".to_owned() };
+            let left = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.left_s).map_or(dash.clone(), |s| tvfs_core::fmt::fmt_time(s)) } else { "done".to_owned() };
             let te = v.map_or(dash.clone(), |v| elapsed_text(v.active_s));
             let mut row1 = cell("speed", speed, t.accent2);
             row1.extend(cell("average", avg, t.text));
             let mut row2 = cell("TE", te, t.text);
-            row2.extend(cell("left", left, t.accent));
+            row2.extend(cell("ETA", left, t.accent));
             if w >= 68 {
                 lines.push(Line::from(row1));
                 lines.push(Line::from(row2));

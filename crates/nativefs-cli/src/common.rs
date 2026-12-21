@@ -48,6 +48,11 @@ pub fn is_audio(f: &UploadFile) -> bool {
     f.mime.starts_with("audio/")
 }
 
+/// A text file the server makes a reader page for (`.txt`, `.md`, `.markdown`); it can be marked as written with AI.
+pub fn is_text(f: &UploadFile) -> bool {
+    matches!(f.ext.to_ascii_lowercase().as_str(), ".txt" | ".md" | ".markdown")
+}
+
 /// Photos and videos: TVFS removes their GPS location unless the upload asks to keep it.
 pub fn is_photo_or_video(f: &UploadFile) -> bool {
     f.mime.starts_with("image/") || f.mime.starts_with("video/")

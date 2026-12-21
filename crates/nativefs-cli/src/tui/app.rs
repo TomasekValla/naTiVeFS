@@ -72,6 +72,8 @@ pub enum Hit {
     Setting(usize),
     Expiry(usize),
     OptRow(usize),
+    /// A choice of a switch on the options screen: (row, choice).
+    OptSet(usize, usize),
     DlRow(usize),
 }
 
@@ -100,8 +102,6 @@ pub struct Options {
     pub expiry: usize,
     pub anonymize: bool,
     pub users_only: bool,
-    /// Upload the audio files as voice notes (the row only exists when audio files are selected).
-    pub voice_note: bool,
     /// Keep the GPS location of photos and videos (the row only exists when such files are selected).
     pub keep_location: bool,
     pub row: usize,
@@ -119,28 +119,111 @@ impl Options {
         self.files.iter().any(crate::common::is_photo_or_video)
     }
 
-    /// The row of "Keep the location" (after voice note), when photos or videos are selected.
-    pub fn location_row(&self) -> Option<usize> {
-        self.has_media().then(|| if self.has_audio() { 4 } else { 3 })
+    /// The rows top to bottom: the files that take a choice of their own (audio: audio or voice note, text: written
+    /// with AI), expiry, who can open, (photos / videos) location, file names.
+    pub fn kinds(&self) -> Vec<OptKind> {
+        let mut v: Vec<OptKind> = (0..self.files.len()).filter(|i| self.file_choices(*i).is_some()).map(OptKind::File).collect();
+        v.extend([OptKind::Expiry, OptKind::Access]);
+        if self.has_media() {
+            v.push(OptKind::Location);
+        }
+        v.push(OptKind::Names);
+        v
     }
 
-    /// Rows: expiry, anonymize, users only, (with audio files) voice note, (with photos / videos) location.
     pub fn rows(&self) -> usize {
-        3 + usize::from(self.has_audio()) + usize::from(self.has_media())
+        self.kinds().len()
     }
 
-    fn toggle_row(&mut self, row: usize) {
-        if Some(row) == self.location_row() {
-            self.keep_location = !self.keep_location;
-            return;
-        }
-        match row {
-            1 => self.anonymize = !self.anonymize,
-            2 => self.users_only = !self.users_only,
-            3 => self.voice_note = !self.voice_note,
-            _ => {}
+    pub fn expiry_row(&self) -> usize {
+        self.kinds().iter().position(|k| *k == OptKind::Expiry).unwrap_or(0)
+    }
+
+    /// The per-file choices like the web's file list: "Audio | Voice note" or "Written with AI: No | Partly | Fully".
+    pub fn file_choices(&self, i: usize) -> Option<&'static [&'static str]> {
+        let f = self.files.get(i)?;
+        if is_audio(f) {
+            Some(&["Audio", "Voice note"])
+        } else if is_text(f) {
+            Some(&["No AI", "Partly AI", "Fully AI"])
+        } else {
+            None
         }
     }
+
+    pub fn choices(&self, k: OptKind) -> &'static [&'static str] {
+        match k {
+            OptKind::Expiry => &[],
+            OptKind::Access => &["Anyone with the link", "TVFS users only"],
+            OptKind::Location => &["Remove", "Keep"],
+            OptKind::Names => &["Keep", "Anonymize"],
+            OptKind::File(i) => self.file_choices(i).unwrap_or(&[]),
+        }
+    }
+
+    pub fn index(&self, k: OptKind) -> usize {
+        match k {
+            OptKind::Expiry => self.expiry,
+            OptKind::Access => usize::from(self.users_only),
+            OptKind::Location => usize::from(self.keep_location),
+            OptKind::Names => usize::from(self.anonymize),
+            OptKind::File(i) => self.files.get(i).map_or(0, |f| {
+                if is_audio(f) {
+                    usize::from(f.voice_note)
+                } else {
+                    match f.ai {
+                        None => 0,
+                        Some(tvfs_core::upload::AiLevel::Partly) => 1,
+                        Some(tvfs_core::upload::AiLevel::Fully) => 2,
+                    }
+                }
+            }),
+        }
+    }
+
+    pub fn set_index(&mut self, k: OptKind, v: usize) {
+        match k {
+            OptKind::Expiry => self.expiry = v.min(expiry::LABELS.len() - 1),
+            OptKind::Access => self.users_only = v == 1,
+            OptKind::Location => self.keep_location = v == 1,
+            OptKind::Names => self.anonymize = v == 1,
+            OptKind::File(i) => {
+                if let Some(f) = self.files.get_mut(i) {
+                    if is_audio(f) {
+                        f.voice_note = v == 1;
+                    } else {
+                        f.ai = tvfs_core::upload::AiLevel::from_index(v as i32);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Left / Right step through the choices of the row.
+    fn step(&mut self, row: usize, right: bool) {
+        if let Some(k) = self.kinds().get(row).copied() {
+            let n = if k == OptKind::Expiry { expiry::LABELS.len() } else { self.choices(k).len() };
+            let i = self.index(k);
+            self.set_index(k, if right { (i + 1).min(n.saturating_sub(1)) } else { i.saturating_sub(1) });
+        }
+    }
+
+    /// Space / a click on the row's label: the next choice, round.
+    fn toggle_row(&mut self, row: usize) {
+        if let Some(k) = self.kinds().get(row).copied().filter(|k| *k != OptKind::Expiry) {
+            let n = self.choices(k).len().max(1);
+            self.set_index(k, (self.index(k) + 1) % n);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptKind {
+    File(usize),
+    Expiry,
+    Access,
+    Location,
+    Names,
 }
 
 pub struct UploadState {
@@ -247,7 +330,7 @@ impl App {
             marquee_start: Instant::now(),
             theme,
             truecolor,
-            opts: Options { expiry: expiry_idx, anonymize: false, users_only: cfg.tvfs_users_only, voice_note: false, keep_location: false, row: 0, files: Vec::new(), from: Screen::Picker },
+            opts: Options { expiry: expiry_idx, anonymize: false, users_only: cfg.tvfs_users_only, keep_location: false, row: 0, files: Vec::new(), from: Screen::Picker },
             cfg,
             cli,
             client,
@@ -783,8 +866,7 @@ impl App {
             self.cli.last_dir = Some(d.display().to_string());
         }
         self.opts.files = files;
-        self.opts.row = 0;
-        self.opts.voice_note = false;
+        self.opts.row = self.opts.expiry_row();
         self.opts.keep_location = false;
         self.opts.from = Screen::Picker;
         self.opts.users_only = self.cfg.tvfs_users_only;
@@ -797,9 +879,12 @@ impl App {
             KeyCode::Esc | KeyCode::Backspace => self.go_back(),
             KeyCode::Up => o.row = o.row.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => o.row = (o.row + 1).min(o.rows() - 1),
-            KeyCode::Left if o.row == 0 => o.expiry = o.expiry.saturating_sub(1),
-            KeyCode::Right if o.row == 0 => o.expiry = (o.expiry + 1).min(expiry::LABELS.len() - 1),
-            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
+            // Left / Right step through the choices like the web's switches, Space goes round
+            KeyCode::Left | KeyCode::Right => {
+                let row = o.row;
+                o.step(row, k.code == KeyCode::Right);
+            }
+            KeyCode::Char(' ') => {
                 let row = o.row;
                 o.toggle_row(row);
             }
@@ -820,7 +905,10 @@ impl App {
         for f in &mut files {
             f.set_anonymized(self.opts.anonymize);
             // voice notes are public uploads only (a Users Only share has no voice note page)
-            f.voice_note = self.opts.voice_note && !self.opts.users_only && is_audio(f);
+            f.voice_note = f.voice_note && !self.opts.users_only && is_audio(f);
+            if !is_text(f) {
+                f.ai = None;
+            }
         }
         let minutes = tvfs_core::EXPIRATION_OPTIONS_MIN[self.opts.expiry];
         self.cli.expiry_min = Some(minutes);
@@ -1197,11 +1285,17 @@ impl App {
             }
             Hit::Expiry(i) => {
                 self.opts.expiry = i;
-                self.opts.row = 0;
+                self.opts.row = self.opts.expiry_row();
             }
             Hit::OptRow(i) => {
                 self.opts.row = i;
                 self.opts.toggle_row(i);
+            }
+            Hit::OptSet(i, v) => {
+                self.opts.row = i;
+                if let Some(k) = self.opts.kinds().get(i).copied() {
+                    self.opts.set_index(k, v);
+                }
             }
             Hit::DlRow(i) => self.dl_click_row(i),
         }

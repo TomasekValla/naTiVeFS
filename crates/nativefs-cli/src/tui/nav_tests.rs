@@ -22,7 +22,7 @@ fn left_and_backspace_go_back_and_the_back_row_works() {
     key(&mut app, KeyCode::Up);
     assert_eq!(app.back_focus, Some(app::Screen::Settings));
     let d = dump(&mut app, 100, 30);
-    assert!(d.contains("‹ Back") && d.contains("Esc/⌫ back"), "{d}");
+    assert!(d.contains("‹ Back") && d.contains("Esc back"), "{d}");
     key(&mut app, KeyCode::Enter);
     assert_eq!((app.screen, app.back_focus), (app::Screen::Menu, None));
     // Picker: Up from the first row reaches the Back row, Down leaves it, Left goes back
@@ -119,23 +119,41 @@ fn voice_note_row_only_with_audio_and_users_only_limit() {
     std::fs::write(&txt, "x").unwrap();
     std::fs::write(&mp3, "x").unwrap();
     app.open_paths(vec![txt.clone()]);
-    assert!(!app.opts.has_audio() && app.opts.rows() == 3);
-    assert!(!dump(&mut app, 100, 30).contains("voice note"));
+    // the text file has its own "written with AI" row, there is no audio row
+    assert!(!app.opts.has_audio() && app.opts.rows() == 4);
+    assert!(!dump(&mut app, 100, 30).contains("Voice note"));
+    assert!(dump(&mut app, 100, 30).contains("No AI  Partly AI  Fully AI"));
     app.screen = app::Screen::Menu;
     app.picker.selected.clear();
     app.open_paths(vec![txt, mp3]);
-    assert!(app.opts.has_audio() && app.opts.rows() == 4);
+    assert!(app.opts.has_audio() && app.opts.rows() == 5);
     app.opts.users_only = false;
-    assert!(dump(&mut app, 100, 30).contains("[ ] Upload as voice note"));
-    for _ in 0..3 {
-        key(&mut app, KeyCode::Down);
-    }
-    assert_eq!(app.opts.row, 3);
+    assert!(dump(&mut app, 100, 40).contains("Audio  Voice note"));
+    // the focus starts on the expiry; the files with a choice of their own are the rows above it
+    assert_eq!(app.opts.row, 2);
+    let audio = app.opts.files.iter().position(crate::common::is_audio).unwrap();
+    let text = 1 - audio;
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Up);
+    assert_eq!(app.opts.row, 0);
+    app.opts.row = audio;
+    key(&mut app, KeyCode::Right);
+    assert!(app.opts.files[audio].voice_note);
+    key(&mut app, KeyCode::Left);
+    assert!(!app.opts.files[audio].voice_note);
     key(&mut app, KeyCode::Char(' '));
-    assert!(app.opts.voice_note);
-    assert!(dump(&mut app, 100, 30).contains("[x] Upload as voice note"));
+    assert!(app.opts.files[audio].voice_note);
+    // the text file: No AI -> Partly -> Fully, Space goes round
+    app.opts.row = text;
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.opts.files[text].ai, Some(tvfs_core::upload::AiLevel::Partly));
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.opts.files[text].ai, Some(tvfs_core::upload::AiLevel::Fully));
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.opts.files[text].ai, None);
     app.opts.users_only = true;
-    assert!(dump(&mut app, 100, 30).contains("public uploads only"));
+    assert!(dump(&mut app, 100, 40).contains("public uploads only"));
     // more than 200 files in a Users Only share is refused before anything starts
     let one = app.opts.files[0].clone();
     app.opts.files = vec![one; 201];

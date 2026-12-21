@@ -825,7 +825,7 @@ mod tests {
         let lines = live_block(&p, &v, &plan, Choice::All, &c, 0, 80);
         let all = lines.join("\n");
         assert!(all.contains("10.0 MB/s · 84 Mbps"), "{all}");
-        assert!(all.contains("avg 8.0 MB/s") && all.contains("TE 5 s") && all.contains("~45 s left"), "{all}");
+        assert!(all.contains("avg 8.0 MB/s") && all.contains("TE 5s") && all.contains("ETA: 42s"), "{all}");
         assert!(all.contains("✔ file0.bin") && all.contains("file2.bin"), "{all}");
         assert!(lines.iter().all(|l| l.chars().count() <= 100), "{all}");
     }
