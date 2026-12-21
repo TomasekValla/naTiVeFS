@@ -78,7 +78,14 @@ pub enum Hit {
 }
 
 pub const MENU: [(&str, char); 6] = [("Upload files", 'u'), ("Recent uploads", 'r'), ("Download from a link", 'd'), ("Settings", 's'), ("Log out", 'l'), ("Quit", 'q')];
-pub const SETTINGS_ROWS: usize = 6;
+pub const SETTINGS_ROWS: usize = 7;
+
+/// Who asked for a folder from the file browser in folder mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderFor {
+    Downloader,
+    Settings,
+}
 
 #[derive(Default)]
 pub struct LoginState {
@@ -303,6 +310,9 @@ pub struct App {
     pub dl: super::dl::DlState,
     /// `downloader --out <folder>`: where the downloader saves (default: the Downloads folder).
     pub dl_default_dir: Option<PathBuf>,
+    /// The file browser is choosing a folder for this; the upload browser waits in `saved_picker`.
+    pub folder_for: Option<FolderFor>,
+    pub saved_picker: Option<Picker>,
     pub next_status: Option<Instant>,
     /// Files given on the command line, opened once the user is logged in.
     pending_paths: Vec<PathBuf>,
@@ -323,7 +333,8 @@ impl App {
             Ok(Some((c, u))) => (c, Some(u)),
             _ => (Client::new().expect("http client"), None),
         };
-        let start_dir = cli.last_dir.as_deref().map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(home_dir);
+        // a phone starts in its shared storage, not in Termux's private home
+        let start_dir = cli.last_dir.as_deref().map(PathBuf::from).filter(|p| p.is_dir()).or_else(crate::places::phone_storage).unwrap_or_else(home_dir);
         let expiry_idx = expiry::index(cli.expiry_min.unwrap_or(tvfs_core::DEFAULT_EXPIRATION_MIN));
         let mut app = Self {
             marquee_active: false,
@@ -356,6 +367,8 @@ impl App {
             dialog_open: false,
             dl: Default::default(),
             dl_default_dir: None,
+            folder_for: None,
+            saved_picker: None,
             next_status: None,
             pending_paths: Vec::new(),
             clipboard: None,
@@ -623,6 +636,9 @@ impl App {
     /// One step back (what Esc does on the screen).
     pub fn go_back(&mut self) {
         self.back_focus = None;
+        if self.screen == Screen::Picker && self.folder_for.is_some() {
+            return self.finish_folder(None);
+        }
         self.screen = match self.screen {
             Screen::Options => self.opts.from,
             Screen::Picker | Screen::Result | Screen::Recent | Screen::Settings | Screen::SystemPick => Screen::Menu,
@@ -747,7 +763,72 @@ impl App {
         }
     }
 
+    /// Open the file browser in folder mode, starting in `start`.
+    pub fn choose_folder(&mut self, for_: FolderFor, start: PathBuf) {
+        let start = std::path::absolute(&start).unwrap_or(start);
+        let mut p = Picker { folder_mode: true, ..Default::default() };
+        p.go(Some(start).filter(|d| d.is_dir()).or_else(|| Some(home_dir())));
+        self.saved_picker = Some(std::mem::replace(&mut self.picker, p));
+        self.folder_for = Some(for_);
+        self.screen = Screen::Picker;
+    }
+
+    fn finish_folder(&mut self, chosen: Option<PathBuf>) {
+        let Some(for_) = self.folder_for.take() else { return };
+        if let Some(p) = self.saved_picker.take() {
+            self.picker = p;
+        }
+        match for_ {
+            FolderFor::Downloader => {
+                if let Some(d) = chosen {
+                    self.toast(format!("Downloads go to {}", d.display()), false);
+                    self.dl.dir = d;
+                }
+                self.screen = Screen::Download;
+            }
+            FolderFor::Settings => {
+                if let Some(d) = chosen {
+                    self.cli.download_dir = Some(d.display().to_string());
+                    self.cli.save();
+                }
+                self.screen = Screen::Settings;
+            }
+        }
+    }
+
+    fn key_folder_picker(&mut self, k: KeyEvent) {
+        let p = &mut self.picker;
+        match k.code {
+            KeyCode::Esc if p.filter.is_empty() => self.finish_folder(None),
+            KeyCode::Tab => {
+                let d = p.dir.clone();
+                self.finish_folder(d);
+            }
+            KeyCode::Enter if p.current().is_some_and(|e| e.kind == Kind::UseHere) => {
+                let d = p.dir.clone();
+                self.finish_folder(d);
+            }
+            KeyCode::Char(' ') if p.filter.is_empty() => {}
+            KeyCode::Char('o') if k.modifiers.contains(KeyModifiers::CONTROL) => {}
+            KeyCode::Char('a') | KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => {}
+            KeyCode::Left | KeyCode::Backspace if !p.can_up() && p.filter.is_empty() => self.finish_folder(None),
+            _ => {
+                self.folder_for_passthrough(k);
+            }
+        }
+    }
+
+    fn folder_for_passthrough(&mut self, k: KeyEvent) {
+        let f = self.folder_for;
+        self.folder_for = None; // the shared handler below must not recurse
+        self.key_picker(k);
+        self.folder_for = f;
+    }
+
     fn key_picker(&mut self, k: KeyEvent) {
+        if self.folder_for.is_some() {
+            return self.key_folder_picker(k);
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let p = &mut self.picker;
         match k.code {
@@ -1214,7 +1295,18 @@ impl App {
             }
             3 => shared.auto_copy_prefer_tool = !shared.auto_copy_prefer_tool,
             4 => shared.auto_copy_image_styled = !shared.auto_copy_image_styled,
-            _ => shared.tvfs_users_only = !shared.tvfs_users_only,
+            5 => shared.tvfs_users_only = !shared.tvfs_users_only,
+            _ => {
+                if forward {
+                    let start = crate::download::default_dir();
+                    self.choose_folder(FolderFor::Settings, start);
+                } else {
+                    // ← goes back to the automatic folder
+                    self.cli.download_dir = None;
+                    self.cli.save();
+                }
+                return;
+            }
         }
         if let Err(e) = shared.save() {
             self.toast(format!("Could not save: {e}"), true);

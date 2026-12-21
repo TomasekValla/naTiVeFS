@@ -266,7 +266,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".ssh")).unwrap();
         std::fs::write(dir.join(".ssh/notes.txt"), "x").unwrap();
         for held in [dir.join(".ssh/notes.txt"), dir.join(".hidden.txt")] {
-            let (one, sk, _) = collect_files_skipping(&[held.clone()], false);
+            let (one, sk, _) = collect_files_skipping(std::slice::from_ref(&held), false);
             assert_eq!((one.len(), sk.len()), (0, 1), "{held:?}");
         }
         // an ordinary file in another dot folder (like ~/.local/share) is fine

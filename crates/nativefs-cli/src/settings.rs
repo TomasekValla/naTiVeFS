@@ -89,6 +89,8 @@ pub struct CliSettings {
     pub last_dir: Option<String>,
     /// Last expiry (minutes).
     pub expiry_min: Option<u32>,
+    /// Where downloads go (`None` = the Downloads folder, see `download::default_dir`).
+    pub download_dir: Option<String>,
 }
 
 fn path() -> Option<PathBuf> {

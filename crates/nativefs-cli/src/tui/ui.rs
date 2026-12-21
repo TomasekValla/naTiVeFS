@@ -246,6 +246,7 @@ fn draw_footer(app: &App, f: &mut Frame, r: Rect) {
     let hints: &[(&str, &str)] = match app.screen {
         Screen::Login => &[("Tab", "switch field"), ("Enter", "log in"), ("^D", "download a link, no login"), ("Esc", "quit")],
         Screen::Menu => &[("↑↓", "move"), ("Enter", "open"), ("u r d s l q", "shortcuts")],
+        Screen::Picker if app.folder_for.is_some() => &[("type", "filter"), ("Enter", "open"), ("Tab", "use this folder"), ("Esc", "cancel")],
         Screen::Picker => &[("type", "filter"), ("Space", "select"), ("Enter", "open"), ("Tab", "continue"), ("^O", "system dialog"), ("Esc/←", "back")],
         Screen::Options => &[("←→", "change"), ("↑↓", "row"), ("Enter", "start upload"), ("Esc", "back")],
         Screen::Uploading => &[("p", "pause"), ("c", "cancel")],
@@ -256,7 +257,7 @@ fn draw_footer(app: &App, f: &mut Frame, r: Rect) {
         Screen::Download => match app.dl.phase {
             DlPhase::Link => &[("type/paste", "the link"), ("Enter", "open it"), ("^U", "clear"), ("Esc", "back")],
             DlPhase::Resolving => &[("Esc", "stop")],
-            DlPhase::Choose => &[("↑↓", "move"), ("Enter", "download"), ("a", "all"), ("z", "ZIP"), ("Esc/←", "another link")],
+            DlPhase::Choose => &[("↑↓", "move"), ("Enter", "download"), ("a", "all"), ("z", "ZIP"), ("f", "folder"), ("Esc/←", "another link")],
             DlPhase::Running => &[("c", "cancel")],
             DlPhase::Done => &[("o", "open the folder"), ("n", "another link"), ("Esc", "back")],
         },
@@ -365,8 +366,9 @@ fn draw_picker(app: &mut App, f: &mut Frame, body: Rect) {
     let t = app.theme.clone();
     let title = match &app.picker.dir {
         Some(d) => d.display().to_string().trim_start_matches(r"\\?\").to_owned(),
-        None => "Drives".into(),
+        None => if cfg!(windows) { "Places and drives" } else { "Places" }.into(),
     };
+    let title = if app.folder_for.is_some() { format!("Choose a folder · {title}") } else { title };
     let [list_area, info] = Layout::vertical([Constraint::Min(5), Constraint::Length(3)]).areas(body);
     f.render_widget(panel(app, &fit(&title, list_area.width.saturating_sub(6) as usize)), list_area);
     let inner = Rect::new(list_area.x + 2, list_area.y + 1, list_area.width.saturating_sub(4), list_area.height.saturating_sub(2));
@@ -384,6 +386,8 @@ fn draw_picker(app: &mut App, f: &mut Frame, body: Rect) {
         let (icon, color) = match e.kind {
             Kind::Parent => ("↰ ", t.dim),
             Kind::Drive => ("▣ ", t.accent),
+            Kind::Places => ("⌂ ", t.accent2),
+            Kind::UseHere => ("✓ ", t.good),
             Kind::Dir => ("▸ ", t.accent),
             Kind::File => ("  ", t.text),
         };
@@ -402,12 +406,21 @@ fn draw_picker(app: &mut App, f: &mut Frame, body: Rect) {
         let msg = app.picker.error.clone().unwrap_or_else(|| "Nothing here.".into());
         f.render_widget(Paragraph::new(Span::styled(msg, Style::new().fg(t.warn))), inner);
     }
+    if app.folder_for.is_some() {
+        let here = app.picker.dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| "choose a place".into());
+        let note = app.picker.note.clone().unwrap_or_else(|| "Tab: use the folder shown".into());
+        f.render_widget(
+            Paragraph::new(vec![Line::from(vec![Span::styled("Folder: ", Style::new().fg(t.dim)), Span::styled(fit(&here, (info.width as usize).saturating_sub(12)), Style::new().fg(t.text).add_modifier(Modifier::BOLD))]), Line::styled(note, Style::new().fg(if app.picker.note.is_some() { t.warn } else { t.dim }))]).block(Block::new().padding(ratatui::widgets::Padding::horizontal(2))),
+            Rect::new(info.x, info.y + 1, info.width, 2),
+        );
+        return;
+    }
     let (files, bytes, folders) = app.picker.selection_summary();
     let mut sel = format!("{files} file(s), {}", fmt_bytes(bytes));
     if folders > 0 {
         sel.push_str(&format!(" + {folders} folder(s)"));
     }
-    let filter = if app.picker.filter.is_empty() { Span::styled("type to filter", Style::new().fg(t.dim)) } else { Span::styled(format!("filter: {}▏", app.picker.filter), Style::new().fg(t.accent2)) };
+    let filter = if let (true, Some(n)) = (app.picker.filter.is_empty(), &app.picker.note) { Span::styled(n.clone(), Style::new().fg(t.warn)) } else if app.picker.filter.is_empty() { Span::styled("type to filter", Style::new().fg(t.dim)) } else { Span::styled(format!("filter: {}▏", app.picker.filter), Style::new().fg(t.accent2)) };
     f.render_widget(
         Paragraph::new(vec![Line::from(vec![Span::styled("Selected: ", Style::new().fg(t.dim)), Span::styled(sel, Style::new().fg(t.text).add_modifier(Modifier::BOLD))]), Line::from(filter)]).block(Block::new().padding(ratatui::widgets::Padding::horizontal(2))),
         Rect::new(info.x, info.y + 1, info.width, 2),
@@ -850,6 +863,10 @@ fn draw_settings(app: &mut App, f: &mut Frame, body: Rect) {
         ("When a reader / player page exists", if c.auto_copy_prefer_tool { "copy the tool link" } else { "copy the file link" }.to_owned(), "shared with the app"),
         ("If an image was uploaded", if c.auto_copy_image_styled { "styled link" } else { "normal link" }.to_owned(), "shared with the app"),
         ("TVFS Users Only uploads", if c.tvfs_users_only { "on" } else { "off" }.to_owned(), "shared with the app"),
+        ("Download folder", match &app.cli.download_dir {
+            Some(d) => fit(d, 22),
+            None => "automatic".to_owned(),
+        }, "Enter chooses a folder; ← back to automatic (Downloads; on a phone its Download folder)"),
     ];
     for (i, (label, value, note)) in rows.iter().enumerate() {
         let rect = Rect::new(r.x + 2, r.y + 2 + i as u16 * 2, r.width.saturating_sub(4), 1);
@@ -926,14 +943,13 @@ fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
         DlPhase::Choose => {
             let rows = app.dl.rows();
             let head = vec![
-                Line::from(vec![Span::styled("Saves to  ", Style::new().fg(t.dim)), Span::styled(fit(&dir_text, w.saturating_sub(10)), Style::new().fg(t.text))]),
+                Line::from(vec![Span::styled("Saves to  ", Style::new().fg(t.dim)), Span::styled(fit(&dir_text, w.saturating_sub(22)), Style::new().fg(t.text)), Span::styled("  (f changes)", Style::new().fg(t.dim))]),
                 Line::raw(""),
             ];
             f.render_widget(Paragraph::new(head), inner);
             let list = Rect::new(inner.x, inner.y + 2, inner.width, inner.height.saturating_sub(2));
             let h = list.height as usize;
             let first = app.dl.row.saturating_sub(h.saturating_sub(1));
-            let files_start = rows.iter().position(|r| matches!(r.choice, Choice::One(_))).unwrap_or(0);
             for (i, row) in rows.iter().enumerate().skip(first).take(h) {
                 let y = list.y + (i - first) as u16;
                 let rect = Rect::new(list.x, y, list.width, 1);
@@ -942,7 +958,7 @@ fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
                 let (icon, icon_col) = match row.choice {
                     Choice::All => ("⇊ ", t.accent),
                     Choice::Zip => ("▣ ", t.accent2),
-                    Choice::One(n) => (if n + files_start == i { "· " } else { "· " }, t.dim),
+                    Choice::One(_) => ("· ", t.dim),
                 };
                 let num = match row.choice {
                     Choice::One(n) => format!("{:>3}  ", n + 1),
@@ -998,7 +1014,7 @@ fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
             let cell = |label: &str, value: String, color| vec![Span::styled(format!("{label:<8}"), Style::new().fg(t.dim)), Span::styled(pad_right(&value, 26), Style::new().fg(color))];
             let speed = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.speed_bps).map_or(dash.clone(), speed_text) } else { dash.clone() };
             let avg = v.and_then(|v| v.avg_bps).map_or(dash.clone(), speed_text);
-            let left = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.left_s).map_or(dash.clone(), |s| tvfs_core::fmt::fmt_time(s)) } else { "done".to_owned() };
+            let left = if app.dl.phase == DlPhase::Running { v.and_then(|v| v.left_s).map_or(dash.clone(), tvfs_core::fmt::fmt_time) } else { "done".to_owned() };
             let te = v.map_or(dash.clone(), |v| elapsed_text(v.active_s));
             let mut row1 = cell("speed", speed, t.accent2);
             row1.extend(cell("average", avg, t.text));
@@ -1014,7 +1030,7 @@ fn draw_download(app: &mut App, f: &mut Frame, body: Rect) {
                 }
             }
             lines.push(Line::raw(""));
-            let reserve = if app.dl.phase == DlPhase::Done { 2 } else if app.dl.confirm_cancel { 2 } else { 0 };
+            let reserve = if app.dl.phase == DlPhase::Done || app.dl.confirm_cancel { 2 } else { 0 };
             let room = (inner.height as usize).saturating_sub(lines.len() + reserve);
             let n = s.files.len();
             let active = s.files.iter().position(|f| f.state == FileState::Active).unwrap_or_else(|| s.files.iter().rposition(|f| f.state != FileState::Waiting).unwrap_or(0));

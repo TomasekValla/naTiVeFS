@@ -332,9 +332,15 @@ pub fn speed_text(bps: f64) -> String {
     format!("{:.1} MB/s · {:.0} Mbps", bps / 1_048_576.0, bps * 8.0 / 1_000_000.0)
 }
 
-/// The folder downloads go to when none is given: the user's Downloads folder, else the current one.
+/// The folder downloads go to when none is given: the one chosen in the settings, else the Downloads folder (on a
+/// phone its shared Download folder), else the current one.
 pub fn default_dir() -> PathBuf {
-    directories::UserDirs::new().and_then(|d| d.download_dir().map(Path::to_path_buf)).filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("."))
+    crate::settings::CliSettings::load()
+        .download_dir
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .or_else(crate::places::downloads)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 // ── `get <link>`: shell, scripts and agents ──────────────────────────────────

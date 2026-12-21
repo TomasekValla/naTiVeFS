@@ -204,6 +204,41 @@ pub(super) mod tests {
         (app, rt)
     }
 
+    /// Settings -> Download folder opens the browser in folder mode; Tab takes the folder shown and saves it.
+    #[test]
+    fn the_download_folder_is_chosen_in_the_browser() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut app, _rt) = test_app();
+        let upload_dir = app.picker.dir.clone();
+        let target = upload_dir.clone().unwrap().join("holiday-photos");
+        app.screen = app::Screen::Settings;
+        app.settings_row = app::SETTINGS_ROWS - 1;
+        let settings = dump(&mut app, 100, 30);
+        assert!(settings.contains("Download folder") && settings.contains("automatic"), "{settings}");
+        app.choose_folder(app::FolderFor::Settings, target.clone());
+        assert_eq!(app.screen, app::Screen::Picker);
+        for (w, h) in [(46, 30), (100, 30)] {
+            let d = dump(&mut app, w, h);
+            assert!(d.contains("Use this folder") && d.contains("Choose a folder"), "{w}x{h}\n{d}");
+            assert!(!d.contains("notes.md"), "files are hidden in folder mode\n{d}");
+            if std::env::var_os("NATIVEFS_SHOW_DUMPS").is_some() {
+                println!("{d}");
+            }
+        }
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.screen, app::Screen::Settings);
+        assert_eq!(app.cli.download_dir.as_deref(), Some(target.display().to_string().as_str()));
+        assert_eq!(app.picker.dir, upload_dir, "the upload browser is back where it was");
+        // the places level above a root
+        app.picker.go(None);
+        app.screen = app::Screen::Picker;
+        let d = dump(&mut app, 46, 20);
+        assert!(d.contains("Home"), "{d}");
+        if std::env::var_os("NATIVEFS_SHOW_DUMPS").is_some() {
+            println!("{d}");
+        }
+    }
+
     /// The downloader in each phase at many terminal sizes: nothing may panic, and the numbers show.
     #[test]
     fn the_downloader_draws_at_any_size() {

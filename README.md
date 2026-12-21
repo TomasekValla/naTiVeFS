@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/
 curl -fsSL https://raw.githubusercontent.com/TomasekValla/naTiVeFS/main/install/macos.sh | sh -s -- --headless-mini
 ```
 
-**Android (Termux):** the same headless client on the phone, for uploads from the terminal or an AI agent running in Termux. Installs to `$PREFIX/bin`, no root.
+**Android (Termux):** the same headless client on the phone, for uploads from the terminal or an AI agent running in Termux. Installs to `$PREFIX/bin`, no root. Run `termux-setup-storage` once so it can upload from and download to the phone's own folders (downloads go to its Download folder; another folder can be chosen in the settings or with `f` in the downloader).
 
 ```bash
 pkg install curl

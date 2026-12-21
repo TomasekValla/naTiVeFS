@@ -12,6 +12,7 @@ mod download;
 mod expiry;
 mod instances;
 mod links;
+mod places;
 mod settings;
 #[cfg(feature = "tui")]
 mod tui;
@@ -28,7 +29,7 @@ fn main() {
     let parsed = chosen.and_then(|()| args::parse(argv.clone()));
     let code = match parsed {
         Ok(Command::Help) => {
-            print!("{}", args::HELP);
+            print!("{}", args::help());
             0
         }
         Ok(Command::Version) => {
@@ -56,7 +57,7 @@ fn main() {
         #[cfg(not(feature = "tui"))]
         Ok(Command::Tui { .. }) => {
             eprintln!("This build of naTiVeFS-cli has no full-screen interface (headless mini build). Commands:\n");
-            eprint!("{}", args::HELP);
+            eprint!("{}", args::help());
             agent::EXIT_USAGE
         }
         Err(e) => {

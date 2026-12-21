@@ -240,6 +240,10 @@ impl App {
                             self.dl_start();
                         }
                     }
+                    KeyCode::Char('f') => {
+                        let d = self.dl.dir.clone();
+                        self.choose_folder(super::app::FolderFor::Downloader, d);
+                    }
                     KeyCode::Esc | KeyCode::Left | KeyCode::Backspace => self.dl.phase = DlPhase::Link,
                     _ => {}
                 }

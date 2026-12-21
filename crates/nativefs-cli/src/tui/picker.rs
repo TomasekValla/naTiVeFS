@@ -9,6 +9,10 @@ pub enum Kind {
     Drive,
     Dir,
     File,
+    /// Back to the top level (drives and places such as the phone's storage).
+    Places,
+    /// Folder mode: choose the folder shown.
+    UseHere,
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +35,10 @@ pub struct Picker {
     pub selected: BTreeSet<PathBuf>,
     pub show_hidden: bool,
     pub error: Option<String>,
+    /// Choosing a folder (where downloads go), not files: only folders are listed, plus "Use this folder".
+    pub folder_mode: bool,
+    /// A hint under the list (Termux without storage access).
+    pub note: Option<String>,
 }
 
 impl Picker {
@@ -50,19 +58,32 @@ impl Picker {
 
     pub fn reload(&mut self) {
         self.error = None;
+        self.note = crate::places::phone_storage_locked().then(|| crate::places::STORAGE_HINT.to_owned());
         let mut entries = Vec::new();
         match &self.dir {
             None => {
-                for l in b'A'..=b'Z' {
-                    let root = PathBuf::from(format!("{}:\\", l as char));
-                    if root.exists() {
-                        entries.push(Entry { name: format!("{}:", l as char), path: root, kind: Kind::Drive, size: 0 });
+                for (name, path) in crate::places::list() {
+                    entries.push(Entry { name, path, kind: Kind::Drive, size: 0 });
+                }
+                if cfg!(windows) {
+                    for l in b'A'..=b'Z' {
+                        let root = PathBuf::from(format!("{}:\\", l as char));
+                        if root.exists() {
+                            entries.push(Entry { name: format!("{}:", l as char), path: root, kind: Kind::Drive, size: 0 });
+                        }
                     }
                 }
             }
             Some(dir) => {
                 if dir.parent().is_some() || cfg!(windows) {
                     entries.push(Entry { name: "..".into(), path: dir.parent().map(Path::to_path_buf).unwrap_or_default(), kind: Kind::Parent, size: 0 });
+                }
+                if !cfg!(windows) {
+                    let name = if crate::places::is_termux() { "Places: phone storage, Downloads, home" } else { "Places: Downloads, home, whole disk" };
+                    entries.push(Entry { name: name.into(), path: PathBuf::new(), kind: Kind::Places, size: 0 });
+                }
+                if self.folder_mode {
+                    entries.push(Entry { name: "Use this folder".into(), path: dir.clone(), kind: Kind::UseHere, size: 0 });
                 }
                 match std::fs::read_dir(dir) {
                     Ok(rd) => {
@@ -76,6 +97,9 @@ impl Picker {
                                 // a link to a folder is a folder (DirEntry::metadata does not follow links)
                                 let meta = if e.file_type().is_ok_and(|t| t.is_symlink()) { std::fs::metadata(e.path()).ok()? } else { e.metadata().ok()? };
                                 let kind = if meta.is_dir() { Kind::Dir } else { Kind::File };
+                                if self.folder_mode && kind == Kind::File {
+                                    return None;
+                                }
                                 Some(Entry { name, path: e.path(), kind, size: if meta.is_dir() { 0 } else { meta.len() } })
                             })
                             .collect();
@@ -93,7 +117,7 @@ impl Picker {
     /// Indices into `entries` that match the filter (the parent row always stays).
     pub fn visible(&self) -> Vec<usize> {
         let f = self.filter.to_lowercase();
-        self.entries.iter().enumerate().filter(|(_, e)| f.is_empty() || e.kind == Kind::Parent || e.name.to_lowercase().contains(&f)).map(|(i, _)| i).collect()
+        self.entries.iter().enumerate().filter(|(_, e)| f.is_empty() || matches!(e.kind, Kind::Parent | Kind::Places | Kind::UseHere) || e.name.to_lowercase().contains(&f)).map(|(i, _)| i).collect()
     }
 
     pub fn current(&self) -> Option<&Entry> {
@@ -116,8 +140,9 @@ impl Picker {
         self.filter.push(c);
         self.cursor = 0;
         // land on the first real match, not the parent row
-        if self.visible().len() > 1 && self.current().is_some_and(|e| e.kind == Kind::Parent) {
-            self.cursor = 1;
+        let fixed = self.visible().iter().take_while(|i| matches!(self.entries[**i].kind, Kind::Parent | Kind::Places | Kind::UseHere)).count();
+        if self.visible().len() > fixed {
+            self.cursor = fixed;
         }
     }
 
@@ -131,10 +156,8 @@ impl Picker {
 
     /// Is there a folder (or the drive list) above the current one?
     pub fn can_up(&self) -> bool {
-        match &self.dir {
-            Some(d) => d.parent().is_some() || cfg!(windows),
-            None => false,
-        }
+        // above a filesystem root are the drives and places
+        self.dir.is_some()
     }
 
     pub fn up(&mut self) {
@@ -149,8 +172,7 @@ impl Picker {
                         }
                     }
                 }
-                None if cfg!(windows) => self.go(None),
-                None => {}
+                None => self.go(None),
             }
         }
     }
@@ -161,7 +183,9 @@ impl Picker {
         match e.kind {
             Kind::Parent => self.up(),
             Kind::Drive | Kind::Dir => self.go(Some(e.path)),
+            Kind::Places => self.go(None),
             Kind::File => self.toggle_current(false),
+            Kind::UseHere => {} // the app takes the folder
         }
     }
 
@@ -228,7 +252,7 @@ mod tests {
     fn folders_first_then_files_hidden_skipped() {
         let d = tree();
         let p = Picker::open(d.path());
-        let names: Vec<_> = p.entries.iter().map(|e| e.name.as_str()).collect();
+        let names: Vec<_> = p.entries.iter().filter(|e| e.kind != Kind::Places).map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["..", "sub", "a.png", "b.txt"]);
     }
 
@@ -250,7 +274,7 @@ mod tests {
     fn enter_folder_and_back_remembers_position() {
         let d = tree();
         let mut p = Picker::open(d.path());
-        p.cursor = 1;
+        p.cursor = p.visible().iter().position(|i| p.entries[*i].name == "sub").unwrap();
         p.activate();
         assert_eq!(p.entries.iter().filter(|e| e.kind == Kind::File).count(), 1);
         p.up();
@@ -265,5 +289,22 @@ mod tests {
         assert_eq!(p.selected.len(), 2);
         p.toggle_current(false); // the parent row cannot be selected
         assert_eq!(p.selected.len(), 2);
+    }
+
+    #[test]
+    fn folder_mode_lists_folders_and_offers_this_one() {
+        let d = tree();
+        let mut p = Picker { folder_mode: true, ..Default::default() };
+        p.go(Some(d.path().to_owned()));
+        assert!(p.entries.iter().all(|e| e.kind != Kind::File));
+        assert!(p.entries.iter().any(|e| e.kind == Kind::UseHere && e.path == d.path()));
+        assert!(p.entries.iter().any(|e| e.name == "sub"));
+    }
+
+    #[test]
+    fn above_a_root_are_the_places() {
+        let mut p = Picker::default();
+        p.go(None);
+        assert!(p.entries.iter().any(|e| e.name == "Home"));
     }
 }

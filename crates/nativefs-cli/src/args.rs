@@ -241,7 +241,7 @@ first prints what will happen plus a one-time code, the second repeats the comma
   --direct-no-cli-ui --download <link>; aliases upload / send, delete, download. A file named like a command: ./up)
 
 Upload options:
-  --expire <time>     5m 30m 1h 6h 12h 1d 2d 3d 5d 7d 10d 14d (default 7d)
+  --expire <time>     5m 30m 1h 6h 12h 1d 2d 3d 5d 7d 10d 14d 30d (default 7d; the account decides the longest)
   --anonymize         random file names (the extension is kept)
   --users-only        only logged-in TVFS users can open the link (overrides the setting); at most 200 files per share
   --public            public link (overrides the TVFS Users Only setting); without either, the setting decides
@@ -258,7 +258,8 @@ Upload options:
   --force-unknown-id allows an id that is neither among the recent uploads nor one of your shares.
 --download: saves the file(s) behind a TVFS link (no login needed for public links; a TVFS Users Only share uses
   the saved login): a direct link, a reader / player page, a batch page or a TVFS Users Only share (all its files,
-  in their folders). --out <folder> (created if missing, default: the current folder). --list shows the files and
+  in their folders). --out <folder> (created if missing; default: the download folder from the settings, else
+  the Downloads folder - on Android (Termux) the phone's Download folder - else the current folder). --list shows the files and
   downloads nothing, --pick <n> takes only file n of that list, --zip takes a batch as one ZIP. In a terminal a live
   block shows speed (MB/s and Mbps), average, elapsed time (TE) and time left; the summary ends with the average.
   Existing files are never overwritten: a new name gets \" (1)\", \" (2)\", ...
@@ -268,6 +269,32 @@ account. stdin is not supported: write the content to a temporary file first.
   --help              this text
   --version           version
 ";
+
+/// The help of this build: the headless-mini build has no full-screen interface, so its help does not offer one.
+pub fn help() -> String {
+    if cfg!(feature = "tui") {
+        return HELP.to_owned();
+    }
+    let mut out = String::new();
+    let mut in_usage = false;
+    for line in HELP.lines() {
+        if line == "Usage:" {
+            in_usage = true;
+            out.push_str("Usage (this headless-mini build has no full-screen interface; the --headless build has it):\n");
+            continue;
+        }
+        if in_usage {
+            if line.is_empty() {
+                in_usage = false;
+                out.push_str("  naTiVeFS-cli login | status | up | rm | get ...   see below\n\n");
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
 
 fn is_flag(s: &str) -> bool {
     s.starts_with("--")
