@@ -234,6 +234,144 @@ function Show-UnverifiedWarning([string]$why) {
     Write-Host ""
 }
 
+# ── terminal look (the same style as naTiVeFS-cli) ──
+# In a terminal: the logo, a gradient progress bar with speed and time left, ticked steps. Anywhere else (redirected
+# output, logs, NO_COLOR): plain lines. The special characters are written as numbers, so the file's encoding never matters.
+$nfFancy = $false
+try { $nfFancy = -not [Console]::IsOutputRedirected -and -not $env:NO_COLOR -and $Host.UI.SupportsVirtualTerminal -and $Host.UI.RawUI.WindowSize.Width -gt 0 } catch { }
+$nfEsc = [string][char]27
+$nfOff = "$nfEsc[0m"
+$nfDash = [string][char]0x2013
+$nfDot = [string][char]0xB7
+$nfTick = [string][char]$(if ($env:WT_SESSION) { 0x2713 } else { 0x221A }) # the classic console font has no tick
+function Get-NfColor([int]$r, [int]$g, [int]$b) { "$nfEsc[38;2;$r;$g;${b}m" }
+function Get-NfGradient([double]$t) { Get-NfColor (132 * $t) (230 - 145 * $t) (189 + 66 * $t) }
+$nfOk = Get-NfColor 47 255 196
+$nfDim = Get-NfColor 154 166 189
+$nfText = Get-NfColor 232 236 244
+$nfLink = Get-NfColor 176 131 255
+function Format-NfSize([double]$b) {
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    if ($b -lt 1KB) { return "$b B" }
+    if ($b -lt 1MB) { return [string]::Format($inv, "{0:0.00} KB", $b / 1KB) }
+    return [string]::Format($inv, "{0:0.00} MB", $b / 1MB)
+}
+function Format-NfTime([double]$s) { if ($s -lt 59.5) { "{0:0}s" -f $s } else { "{0}m {1}s" -f [Math]::Floor($s / 60), [Math]::Floor($s % 60) } }
+
+function Show-NfHeader([string]$what) {
+    if (-not $nfFancy) { return }
+    $rows = @(
+        "                ########b##b##b   ##b        #######b#######b       ######b##b     ##b",
+        "######b ######b c==##a==dc=d##|   ##| #####b ##a====d##a====d      ##a====d##|     ##|",
+        "##a==##bc====##b   ##|   ##b##|   ##|##a==##b#####b  #######b      ##|     ##|     ##|",
+        "##|  ##| ######|   ##|   ##|##|   ##|#######|##a==d  c====##|#####b##|     ##|     ##|",
+        "##|  ##|##a==##|   ##|   ##|c##b ##ad##a====d##|          ##|c====d##|     ##|     ##|",
+        "##|  ##|c######|   ##|   ##| c####ad c######b##|     #######|      c######b#######b##|",
+        "c=d  c=d c=====d   c=d   c=d  c===d   c=====dc=d     c======d       c=====dc======dc=d"
+    )
+    $glyph = @{ "#" = 0x2588; "a" = 0x2554; "b" = 0x2557; "c" = 0x255A; "d" = 0x255D; "=" = 0x2550; "|" = 0x2551 }
+    $cols = $Host.UI.RawUI.WindowSize.Width
+    $w = if ($variant -and $cols -ge 90) { 86 } else { 61 }
+    Write-Host ""
+    # in two halves (naTi / VeFS) in a narrow window, one line where even that does not fit
+    $cuts = if ($cols -ge $w + 4) { @(0, $w) } elseif ($cols -ge 37) { @(0, 28, 61) } else { @() }
+    if ($cuts) {
+        for ($p = 0; $p -lt $cuts.Count - 1; $p++) { foreach ($row in $rows) {
+            $line = New-Object Text.StringBuilder "  "
+            for ($x = $cuts[$p]; $x -lt $cuts[$p + 1]; $x++) {
+                $ch = [string]$row[$x]
+                if ($ch -eq " ") { [void]$line.Append(" ") }
+                else { [void]$line.Append((Get-NfGradient ($x / ($w - 1)))).Append([char]$glyph[$ch]) }
+            }
+            Write-Host "$line$nfOff"
+        } }
+        Write-Host ""
+    } else {
+        $title = if ($variant) { "naTiVeFS-CLI" } else { "naTiVeFS" }
+        $line = "  $nfEsc[1m"
+        for ($x = 0; $x -lt $title.Length; $x++) { $line += (Get-NfGradient ($x / ($title.Length - 1))) + $title[$x] }
+        Write-Host "$line$nfOff"
+    }
+    if ($cols -lt 56) { $what = $what -replace "^Installing ", "" }
+    Write-Host "  $nfDim$what$nfOff"
+    Write-Host ""
+}
+
+# One finished step: the label and detail in a terminal, the plain line elsewhere
+function Write-NfStep([string]$label, [string]$detail, [string]$plain) {
+    if ($nfFancy) { Write-Host "  $nfOk$nfTick$nfOff $nfEsc[1m$nfText$label$nfOff  $nfDim$detail$nfOff" } else { Write-Host $plain }
+}
+
+function Write-NfFrame([double]$b, [double]$total, [double]$ms, [double]$speed, [bool]$first, [bool]$done) {
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $cols = $Host.UI.RawUI.WindowSize.Width
+    $cells = [Math]::Max(4, [Math]::Min($cols, 100) - 32)
+    $frac = if ($done) { 1.0 } elseif ($total -gt 0) { [Math]::Min($b / $total, 0.999) } else { 0.0 }
+    $full = [int][Math]::Floor($frac * $cells)
+    $rest = [int][Math]::Floor(($frac * $cells - $full) * 8)
+    $bar = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt $cells; $i++) {
+        if ($i -lt $full) { [void]$bar.Append((Get-NfGradient ($i / ($cells - 1)))).Append([char]0x2588) }
+        elseif ($i -eq $full -and $rest -gt 0) { [void]$bar.Append((Get-NfGradient ($i / ($cells - 1)))).Append("$nfEsc[48;2;42;48;60m").Append([char](0x2590 - $rest)).Append($nfOff) }
+        else { [void]$bar.Append((Get-NfColor 42 48 60)).Append([char]0x2588) }
+    }
+    $size = Format-NfSize $b
+    if ($total -gt 0) { $size += " / " + (Format-NfSize $total) }
+    $now = if ($done -or $speed -le 0) { $nfDash } else {
+        $t = [string]::Format($inv, "{0:0.0} MB/s", $speed / 1MB)
+        if ($cols -ge 72) { $t += [string]::Format($inv, " $nfDot {0:0} Mbps", $speed * 8 / 1000000) }
+        $t
+    }
+    $avg = if ($ms -gt 0 -and $b -gt 0) { [string]::Format($inv, "{0:0.0} MB/s", $b * 1000 / $ms / 1MB) } else { $nfDash }
+    $left = if ($done) { "done" } elseif ($total -gt 0 -and $speed -gt 0) { "ETA: " + (Format-NfTime (($total - $b) / $speed + 0.3)) } else { $nfDash }
+    $up = if ($first) { "" } else { "$nfEsc[2A`r" }
+    $pct = "{0,3}%" -f [Math]::Floor($frac * 100)
+    $line2 = "  ${nfDim}speed$nfOff $nfLink$now$nfOff"
+    if ($cols -ge 60) { $line2 += "   ${nfDim}avg$nfOff $avg" }
+    $line2 += "   ${nfDim}TE$nfOff $(Format-NfTime ($ms / 1000))   $nfOk$left$nfOff"
+    Write-Host "$up  $bar$nfOff $nfEsc[1m$nfText$pct$nfOff  $nfDim$size$nfOff$nfEsc[K`n$line2$nfEsc[K"
+}
+
+# Downloads a file; in a terminal with the live progress (Invoke-WebRequest's own one slows PowerShell 5.1 down a lot)
+function Save-NfFile([string]$url, [string]$file) {
+    $request = [Net.WebRequest]::Create($url)
+    $request.UserAgent = "naTiVeFS-install"
+    $request.Timeout = 30000
+    $response = $request.GetResponse()
+    $in = $null; $out = $null
+    try {
+        $total = [double]$response.ContentLength
+        $in = $response.GetResponseStream()
+        $out = [IO.File]::Create($file)
+        $buffer = New-Object byte[] 131072
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        [double]$b = 0; [double]$lastBytes = 0; [double]$lastMs = 0; [double]$speed = 0; $first = $true
+        if ($nfFancy) { Write-Host "$nfEsc[?25l" -NoNewline }
+        while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $out.Write($buffer, 0, $n)
+            $b += $n
+            $ms = $clock.Elapsed.TotalMilliseconds
+            if ($nfFancy -and ($first -or $ms - $lastMs -ge 100)) {
+                if ($ms - $lastMs -ge 80) {
+                    $now = ($b - $lastBytes) * 1000 / ($ms - $lastMs)
+                    $speed = if ($speed -gt 0) { $speed * 0.7 + $now * 0.3 } else { $now }
+                    $lastMs = $ms; $lastBytes = $b
+                }
+                Write-NfFrame $b $total $ms $speed $first $false
+                $first = $false
+            }
+        }
+        if ($total -gt 0 -and $b -ne $total) { throw "The download ended early ($b of $total bytes). Nothing was installed." }
+        if ($nfFancy) { Write-NfFrame $b $total $clock.Elapsed.TotalMilliseconds $speed $first $true; Write-Host "" }
+    } finally {
+        if ($nfFancy) { Write-Host "$nfEsc[?25h" -NoNewline }
+        if ($out) { $out.Dispose() }
+        if ($in) { $in.Dispose() }
+        $response.Close()
+    }
+}
+# ── end of the terminal look ──
+
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 # the newest stable release (pre-releases are for testers, like in the app's updater)
 $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
@@ -244,12 +382,17 @@ if (-not $asset) {
     throw "No $name in $($release.tag_name)"
 }
 
+$nfWhat = if ($variant -like "*mini*") { "headless mini" } elseif ($variant) { "headless" } else { "the app" }
+Show-NfHeader "Installing $($release.tag_name) $nfDot $nfWhat $nfDot Windows $arch"
 $dir = Join-Path ([IO.Path]::GetTempPath()) "nativefs-install-$PID"
 New-Item -ItemType Directory -Force $dir | Out-Null
+$nfProgress = $ProgressPreference
 try {
+    # PowerShell's own progress bar (Expand-Archive) would repaint the window without its colours
+    $ProgressPreference = "SilentlyContinue"
     $setup = Join-Path $dir $name
-    Write-Host "Downloading naTiVeFS $($release.tag_name)"
-    Invoke-WebRequest $asset.browser_download_url -OutFile $setup -UseBasicParsing
+    if (-not $nfFancy) { Write-Host "Downloading naTiVeFS $($release.tag_name)" }
+    Save-NfFile $asset.browser_download_url $setup
     # every release is signed: a missing signature is suspicious, not a missing tool, so it stops the install
     try {
         Invoke-WebRequest "$($asset.browser_download_url).minisig" -OutFile "$setup.minisig" -UseBasicParsing
@@ -263,7 +406,7 @@ try {
         Write-Host "The signature does NOT match: this file is not the published naTiVeFS. Nothing was installed." -ForegroundColor Red
         throw "Signature mismatch, nothing was installed."
     } elseif ($result -eq "verified") {
-        Write-Host "Signature verified." -ForegroundColor Green
+        Write-NfStep "Signature verified" "signed by naTiVeFS" "Signature verified."
     } else {
         Show-UnverifiedWarning $result
     }
@@ -280,13 +423,24 @@ try {
             [Environment]::SetEnvironmentVariable("Path", (($userPath.TrimEnd(";"), $dest) -join ";").TrimStart(";"), "User")
             $env:Path = "$env:Path;$dest"
         }
-        $version = & (Join-Path $dest "naTiVeFS-cli.exe") --version
-        Write-Host "$version is installed in $dest (on your PATH for new terminals)."
+        # the first line only: a new-version notice may follow it
+        $version = & (Join-Path $dest "naTiVeFS-cli.exe") --version | Select-Object -First 1
+        Write-NfStep "Installed" "$dest (on your PATH for new terminals)" "$version is installed in $dest (on your PATH for new terminals)."
+        if ($nfFancy) {
+            Write-Host "`n  $nfEsc[1m${nfText}What next$nfOff"
+            Write-Host "  ${nfOk}nativecli login    $nfOff  ${nfDim}log in, once$nfOff"
+            if ($variant -notlike "*mini*") { Write-Host "  ${nfOk}nativecli          $nfOff  ${nfDim}open the interface$nfOff" }
+            Write-Host "  ${nfOk}nativecli --ai-help$nfOff  ${nfDim}for AI agents$nfOff`n"
+            return
+        }
         Write-Host "Next: a person logs in once with: nativecli login   (AI agents: nativecli --ai-help)"
         return
     }
+    if ($nfFancy) { Write-Host "  $nfLink$nfDot$nfOff ${nfDim}Installing...$nfOff" -NoNewline }
     Start-Process $setup -ArgumentList "/S" -Wait
-    Write-Host "naTiVeFS $($release.tag_name) is installed. Find it in the Start menu."
+    if ($nfFancy) { Write-Host "`r$nfEsc[K" -NoNewline }
+    Write-NfStep "naTiVeFS $($release.tag_name) is installed" "find it in the Start menu" "naTiVeFS $($release.tag_name) is installed. Find it in the Start menu."
 } finally {
+    $ProgressPreference = $nfProgress
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
 }

@@ -89,24 +89,184 @@ warn_unverified() {
         echo
     } >&2
 }
+# ── terminal look (the same block in linux.sh and macos.sh) ──
+# In a terminal: the logo, a gradient progress bar with speed and time left, ticked steps; the style of naTiVeFS-cli.
+# Anywhere else (pipes, logs, AI agents, NO_COLOR, TERM=dumb): plain lines without any control codes.
+fancy=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && command -v awk >/dev/null 2>&1; then fancy=1; fi
+cols=80
+esc=$(printf '\033')
+if [ "$fancy" = 1 ]; then
+    # stdin is the script itself (curl | sh), so the size comes from the terminal
+    c=$( { stty size </dev/tty; } 2>/dev/null | awk '{ print $2 }') || c=""
+    case "$c" in "" | 0 | *[!0-9]*) c=$(tput cols 2>/dev/null) || c="" ;; esac
+    case "$c" in "" | 0 | *[!0-9]*) ;; *) cols=$c ;; esac
+fi
+true=0
+case "${COLORTERM:-}:${TERM:-}:${TERM_PROGRAM:-}:${WT_SESSION:+wt}:${TERMUX_VERSION:+termux}" in
+    *truecolor* | *24bit* | *direct* | *kitty* | *alacritty* | *vscode* | *iTerm* | *WezTerm* | *ghostty* | *:wt:* | *termux*) true=1 ;;
+esac
+paint() { # paint <r> <g> <b>: the colour code, 24-bit or the nearest of 256
+    [ "$fancy" = 1 ] || return 0
+    if [ "$true" = 1 ]; then printf '\033[38;2;%d;%d;%dm' "$1" "$2" "$3"; return 0; fi
+    awk -v r="$1" -v g="$2" -v b="$3" 'function q(v) { return v < 48 ? 0 : v < 115 ? 1 : int((v - 35) / 40) }
+        BEGIN { printf "\033[38;5;%dm", 16 + 36 * q(r) + 6 * q(g) + q(b) }'
+}
+c_ok=$(paint 47 255 196); c_dim=$(paint 154 166 189); c_text=$(paint 232 236 244); c_link=$(paint 176 131 255); c_bad=$(paint 255 107 107)
+c_off=""; c_bold=""
+[ "$fancy" = 1 ] && { c_off="${esc}[0m"; c_bold="${esc}[1m"; }
+
+# shared awk: colours, the gradient and sizes
+awk_ui='
+function q(v) { return v < 48 ? 0 : v < 115 ? 1 : int((v - 35) / 40) }
+function fg(r, g, b) { return tc ? sprintf("\033[38;2;%d;%d;%dm", r, g, b) : sprintf("\033[38;5;%dm", 16 + 36 * q(r) + 6 * q(g) + q(b)) }
+function grad(t) { return fg(132 * t + 0.5, 230 - 145 * t + 0.5, 189 + 66 * t + 0.5) }
+function size(b) { return b < 1024 ? sprintf("%d B", b) : b < 1048576 ? sprintf("%.2f KB", b / 1024) : sprintf("%.2f MB", b / 1048576) }
+function secs(s) { return s < 59.5 ? sprintf("%.0fs", s) : sprintf("%dm %ds", int(s / 60), s % 60) }
+'
+
+# header <what is installed>: the logo (in two halves on a phone, one line where even that does not fit), then what is
+# going on
+header() {
+    [ "$fancy" = 1 ] || return 0
+    awk -v tc="$true" -v cols="$cols" -v cli="${headless:+1}" "$awk_ui"'
+    function big(from, to,    i, x, ch, line) { # columns from..to of the logo; the gradient runs over what is drawn
+        for (i = 1; i <= 7; i++) {
+            line = "  "
+            for (x = from; x <= to; x++) { ch = substr(row[i], x, 1); line = line (ch == " " ? "" : grad((x - 1) / (w - 1))) g[ch] }
+            print line "\033[0m"
+        }
+    }
+    BEGIN {
+        row[1] = "                ########b##b##b   ##b        #######b#######b       ######b##b     ##b"
+        row[2] = "######b ######b c==##a==dc=d##|   ##| #####b ##a====d##a====d      ##a====d##|     ##|"
+        row[3] = "##a==##bc====##b   ##|   ##b##|   ##|##a==##b#####b  #######b      ##|     ##|     ##|"
+        row[4] = "##|  ##| ######|   ##|   ##|##|   ##|#######|##a==d  c====##|#####b##|     ##|     ##|"
+        row[5] = "##|  ##|##a==##|   ##|   ##|c##b ##ad##a====d##|          ##|c====d##|     ##|     ##|"
+        row[6] = "##|  ##|c######|   ##|   ##| c####ad c######b##|     #######|      c######b#######b##|"
+        row[7] = "c=d  c=d c=====d   c=d   c=d  c===d   c=====dc=d     c======d       c=====dc======dc=d"
+        # the letters are drawn from plain ASCII, so any awk and any locale can cut them into columns
+        g["#"] = "█"; g["a"] = "╔"; g["b"] = "╗"; g["c"] = "╚"; g["d"] = "╝"; g["="] = "═"; g["|"] = "║"; g[" "] = " "
+        w = cli ? 86 : 61
+        if (cols < w + 4) w = 61
+        print ""
+        if (cols >= w + 4) { big(1, w); print "" }
+        else if (cols >= 37) { big(1, 28); big(29, 61); print "" }
+        else {
+            name = cli ? "naTiVeFS-CLI" : "naTiVeFS"; n = length(name); line = "  \033[1m"
+            for (x = 1; x <= n; x++) line = line grad((x - 1) / (n - 1)) substr(name, x, 1)
+            print line "\033[0m"
+        }
+    }'
+    what=$1
+    [ "$cols" -ge 56 ] || what=${1#Installing }
+    printf '  %s%s%s\n\n' "$c_dim" "$what" "$c_off"
+}
+
+# step <fancy label> <fancy detail> <plain line>: one finished step
+step() {
+    if [ "$fancy" = 1 ]; then printf '  %s✓%s %s%s%s  %s%s%s\n' "$c_ok" "$c_off" "$c_bold$c_text" "$1" "$c_off" "$c_dim" "$2" "$c_off"
+    elif [ -n "$3" ]; then printf '%s\n' "$3"; fi
+}
+note() { if [ "$fancy" = 1 ]; then printf '  %s·%s %s\n' "$c_link" "$c_off" "$*"; else printf '%s\n' "$*"; fi; }
+
+now_ms() { # milliseconds where date knows them (not on every Mac), else whole seconds
+    n=$(date +%s%N 2>/dev/null) || n=""
+    case "$n" in "" | *[!0-9]*) n=$(date +%s)000 ;; *) if [ ${#n} -gt 15 ]; then n=${n%??????}; else n=$(date +%s)000; fi ;; esac
+    printf '%s' "$n"
+}
+
+# frame <bytes> <total, 0 = unknown> <elapsed ms> <first 0|1> <finished 0|1>: draws the two progress lines
+frame() {
+    awk -v tc="$true" -v cols="$cols" -v b="$1" -v total="$2" -v ms="$3" -v first="$4" -v fin="$5" -v st="$tmp/ui" "$awk_ui"'
+    BEGIN {
+        lms = 0; lb = 0; sp = 0
+        if (!first && (getline line < st) > 0) { split(line, p, " "); lms = p[1]; lb = p[2]; sp = p[3] }
+        close(st)
+        if (ms - lms >= 80) { now = (b - lb) * 1000 / (ms - lms); sp = sp > 0 ? sp * 0.7 + now * 0.3 : now; lms = ms; lb = b }
+        printf "%d %d %.0f\n", lms, lb, sp > st; close(st)
+        dim = fg(154, 166, 189); track = fg(42, 48, 60); off = "\033[0m"
+        w = (cols > 100 ? 100 : cols) - 2; cells = w - 30; if (cells < 4) cells = 4
+        frac = fin ? 1 : total > 0 ? b / total : 0; if (!fin && frac > 0.999) frac = 0.999
+        split("▏ ▎ ▍ ▌ ▋ ▊ ▉", part, " ")
+        edge = tc ? "\033[48;2;42;48;60m" : "\033[48;5;236m" # the cut cell keeps the track behind it
+        full = int(frac * cells); rest = int((frac * cells - full) * 8); bar = ""
+        for (i = 0; i < cells; i++) {
+            if (i < full) bar = bar grad(i / (cells - 1)) "█"
+            else if (i == full && rest > 0) bar = bar edge grad(i / (cells - 1)) part[rest] off
+            else bar = bar track "█"
+        }
+        if (!first) printf "\033[2A\r"
+        printf "  %s%s \033[1m%s%3d%%%s  %s%s%s%s\033[K\n", bar, off, fg(232, 236, 244), frac * 100, off, dim, size(b), (total > 0 ? " / " size(total) : ""), off
+        avg = ms > 0 ? b * 1000 / ms : 0
+        speed = fin || sp <= 0 ? "–" : (cols < 72 ? sprintf("%.1f MB/s", sp / 1048576) : sprintf("%.1f MB/s · %.0f Mbps", sp / 1048576, sp * 8 / 1000000))
+        left = fin ? "done" : (total > 0 && sp > 0) ? "ETA: " secs((total - b) / sp + 0.3) : "–"
+        printf "  %sspeed%s %s%s%s", dim, off, fg(176, 131, 255), speed, off
+        if (cols >= 60) printf "   %savg%s %s", dim, off, (avg > 0 ? sprintf("%.1f MB/s", avg / 1048576) : "–")
+        printf "   %sTE%s %s   %s%s%s\033[K\n", dim, off, secs(ms / 1000), fg(47, 255, 196), left, off
+    }'
+}
+
+# fetch <url> <file>: downloads with the live progress in a terminal, quietly elsewhere. Fails like curl does.
+fetch() {
+    if [ "$fancy" = 0 ]; then curl -fsSL -o "$2" "$1"; return; fi
+    total=$(curl -fsSIL "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }') || total=0
+    : > "$2"
+    rm -f "$tmp/rc"
+    # in the background: the exit code arrives in a file, the process id is for stopping it on Ctrl+C
+    ( curl -fsSL -o "$2" "$1" 2>"$tmp/err" & echo $! > "$tmp/pid"; rc=0; wait $! || rc=$?; echo "$rc" > "$tmp/rc.new"; mv "$tmp/rc.new" "$tmp/rc" ) &
+    printf '\033[?25l'
+    t0=$(now_ms); first=1
+    while [ ! -f "$tmp/rc" ]; do
+        frame "$(($(wc -c < "$2")))" "$total" "$(($(now_ms) - t0))" "$first" 0
+        first=0
+        sleep 0.1 2>/dev/null || sleep 1
+    done
+    wait
+    rc=$(cat "$tmp/rc"); rm -f "$tmp/pid"
+    [ "$rc" != 0 ] || frame "$(($(wc -c < "$2")))" "$total" "$(($(now_ms) - t0))" "$first" 1
+    printf '\033[?25h\n'
+    [ "$rc" = 0 ] || cat "$tmp/err" >&2
+    return "$rc"
+}
+# leaving in the middle: stop the download, show the cursor again, remove the temporary files
+leave() {
+    [ "$fancy" = 1 ] && printf '\033[?25h\033[0m'
+    if [ -f "${tmp:-/nonexistent}/pid" ]; then kill "$(cat "$tmp/pid")" 2>/dev/null || :; wait || :; fi
+    rm -rf "${tmp:-/nonexistent}"
+}
+# the closing lines after a headless install
+next_steps() {
+    if [ "$fancy" = 0 ]; then echo "Next: a person logs in once with: nativecli login   (AI agents: nativecli --ai-help)"; return 0; fi
+    printf '\n  %sWhat next%s\n' "$c_bold$c_text" "$c_off"
+    printf '  %s%s%s  %s%s%s\n' "$c_ok" "nativecli login    " "$c_off" "$c_dim" "log in, once" "$c_off"
+    case "$headless" in *mini*) ;; *) printf '  %s%s%s  %s%s%s\n' "$c_ok" "nativecli          " "$c_off" "$c_dim" "open the interface" "$c_off" ;; esac
+    printf '  %s%s%s  %s%s%s\n\n' "$c_ok" "nativecli --ai-help" "$c_off" "$c_dim" "for AI agents" "$c_off"
+}
+# ── end of the terminal look ──
+
 [ "$(uname -m)" = arm64 ] || { echo "naTiVeFS: there is only a build for Apple Silicon" >&2; exit 1; }
 # the newest stable release (pre-releases are for testers, like in the app's updater)
 tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
 [ -n "$tag" ] || { echo "naTiVeFS: could not find the newest release" >&2; exit 1; }
 
 tmp=$(mktemp -d)
-trap 'hdiutil detach "$tmp/mnt" -quiet 2>/dev/null || true; rm -rf "$tmp"' EXIT
+trap 'hdiutil detach "$tmp/mnt" -quiet 2>/dev/null || true; leave' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+case "$headless" in "") what="the app" ;; *mini*) what="headless mini" ;; *) what="headless" ;; esac
+header "Installing $tag · $what · macOS Apple Silicon"
 
 if [ -n "$headless" ]; then
     file="naTiVeFS-macos-apple-silicon-$headless.tar.gz"
     url="https://github.com/$REPO/releases/download/$tag/$file"
-    echo "Downloading naTiVeFS $tag ($file)"
-    curl -fsSL -o "$tmp/$file" "$url" || { echo "naTiVeFS: $tag has no $file (the headless builds come with 1.4 and later). Nothing was installed." >&2; exit 1; }
+    [ "$fancy" = 1 ] || echo "Downloading naTiVeFS $tag ($file)"
+    fetch "$url" "$tmp/$file" || { echo "naTiVeFS: $tag has no $file (the headless builds come with 1.4 and later). Nothing was installed." >&2; exit 1; }
     curl -fsSL -o "$tmp/$file.minisig" "$url.minisig" \
         || { echo "naTiVeFS: the signature file could not be downloaded, so this download cannot be trusted. Nothing was installed." >&2; exit 1; }
     result=$(check_signature "$tmp/$file" "$tmp/$file.minisig" "$file") || result=mismatch
     case "$result" in
-        verified) echo "Signature verified." ;;
+        verified) step "Signature verified" "signed by naTiVeFS" "Signature verified." ;;
         mismatch) echo "naTiVeFS: the signature does NOT match: this file is not the published naTiVeFS. Nothing was installed." >&2; exit 1 ;;
         error) echo "naTiVeFS: the signature could not be checked (no temporary folder could be created). Nothing was installed." >&2; exit 1 ;;
         *) warn_unverified "$result" "brew install minisign" ;;
@@ -119,17 +279,18 @@ if [ -n "$headless" ]; then
     ln -sf nativefs-cli "$dest/nativefscli"
     ln -sf nativefs-cli "$dest/nativecli"
     xattr -d com.apple.quarantine "$dest/nativefs-cli" 2>/dev/null || true
-    echo "naTiVeFS-cli $tag is installed in $dest ($("$dest/nativefs-cli" --version 2>/dev/null || echo "version unknown"))."
+    version=$("$dest/nativefs-cli" --version 2>/dev/null | head -n 1) || version=""
+    step "Installed" "$dest/nativefs-cli" "naTiVeFS-cli $tag is installed in $dest (${version:-version unknown})."
     case ":$PATH:" in
         *":$dest:"*) ;;
-        *) echo "$dest is not on your PATH: run it as $dest/nativecli, or: export PATH=\"$dest:\$PATH\"" ;;
+        *) note "$dest is not on your PATH: run it as $dest/nativecli, or: export PATH=\"$dest:\$PATH\"" ;;
     esac
-    echo "Next: a person logs in once with: nativecli login   (AI agents: nativecli --ai-help)"
+    next_steps
     exit 0
 fi
-echo "Downloading naTiVeFS $tag"
+[ "$fancy" = 1 ] || echo "Downloading naTiVeFS $tag"
 url="https://github.com/$REPO/releases/download/$tag/naTiVeFS-macos-apple-silicon.dmg"
-curl -fL --progress-bar -o "$tmp/naTiVeFS.dmg" "$url"
+fetch "$url" "$tmp/naTiVeFS.dmg" || { echo "naTiVeFS: the download failed. Nothing was installed." >&2; exit 1; }
 # every release is signed: a missing signature is suspicious, not a missing tool, so it stops the install
 if ! curl -fsSL -o "$tmp/naTiVeFS.dmg.minisig" "$url.minisig"; then
     echo "naTiVeFS: the signature file could not be downloaded, so this download cannot be trusted. Nothing was installed." >&2
@@ -137,7 +298,7 @@ if ! curl -fsSL -o "$tmp/naTiVeFS.dmg.minisig" "$url.minisig"; then
 fi
 result=$(check_signature "$tmp/naTiVeFS.dmg" "$tmp/naTiVeFS.dmg.minisig" naTiVeFS-macos-apple-silicon.dmg) || result=mismatch
 case "$result" in
-    verified) echo "Signature verified." ;;
+    verified) step "Signature verified" "signed by naTiVeFS" "Signature verified." ;;
     mismatch) echo "naTiVeFS: the signature does NOT match: this file is not the published naTiVeFS. Nothing was installed." >&2; exit 1 ;;
     error) echo "naTiVeFS: the signature could not be checked (no temporary folder could be created). Nothing was installed." >&2; exit 1 ;;
     *) warn_unverified "$result" "brew install minisign" ;;
@@ -161,6 +322,6 @@ rm -rf "$APP"
 mv "$APP.new" "$APP"
 # the app is not signed by Apple: this says you chose to run it
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
-echo "naTiVeFS $tag is in Applications. Starting it."
+step "naTiVeFS $tag is installed" "in Applications, starting it now" "naTiVeFS $tag is in Applications. Starting it."
 open "$APP" || true
-command -v mpv >/dev/null 2>&1 || echo "For video install mpv: brew install mpv"
+command -v mpv >/dev/null 2>&1 || note "For video install mpv: brew install mpv"
