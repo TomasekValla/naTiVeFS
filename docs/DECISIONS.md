@@ -125,3 +125,9 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   a frame only rotates a texture; it turns only while playing and visible. Files without a cover keep the old disc.
 - TVFS Users Only links say nothing about the files: the copied styled link is `[TVFS Users Only](link)`, and the page
   behind a file link is an empty login page. The app asks the server for the viewer with its login instead.
+
+## Broken letters in changing texts (1.5.1)
+- Texts that change often (latency, speeds, progress) sometimes showed bent letters with a line through them. Cause:
+  Slint 1.19.0 drew a centered or right-aligned line that starts at a half pixel without aligning it to the pixel grid,
+  so parts of a letter were read one pixel off (slint-ui/slint#15000). Reproduced with changing speed texts at 100 %
+  zoom on Windows; the same texts are drawn cleanly with Slint 1.19.1, so do not go back below it.
