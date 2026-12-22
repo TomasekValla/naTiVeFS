@@ -1,5 +1,5 @@
 {
-  "version": "1.4.3",
+  "version": "1.5.0",
   "importance": "recommended",
-  "summary": "It fixes MP3 files with cover art that were refused as an unsupported codec, and shows the player and Discord links of uploaded videos."
+  "summary": "It opens links to files shared as TVFS Users Only again, names batches, and the audio player shows covers."
 }
