@@ -838,6 +838,7 @@ async fn upload_chunked(ctx: Arc<Ctx>, idx: usize, file: UploadFile, slot_state:
                 upload_mode: upload_mode(chunk_size).into(),
                 expiration_minutes: ctx.expiration,
                 batch_id: ctx.batch_id.clone(),
+                relative_path: ctx.batch_id.as_ref().and_then(|_| file.batch_path()),
                 voice_note: file.voice_note,
                 ai_generated: file.ai.map(|a| a.as_str().to_owned()),
                 keep_location: ctx.keep_location,
@@ -1040,6 +1041,9 @@ async fn upload_small(ctx: Arc<Ctx>, idx: usize, file: UploadFile, slot_state: A
             ];
             if let Some(b) = &ctx.batch_id {
                 after.push(("batchId", b.clone()));
+                if let Some(p) = file.batch_path() {
+                    after.push(("relativePath", p));
+                }
             }
             if file.voice_note {
                 after.push(("voiceNote", "1".to_string()));

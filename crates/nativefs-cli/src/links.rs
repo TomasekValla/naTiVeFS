@@ -51,6 +51,9 @@ pub fn default_url(r: &UploadCompleteResponse, p: Prefs) -> Option<String> {
 
 /// True while the default would be the styled link but the server has not produced it yet.
 pub fn default_waits_for_styled(r: &UploadCompleteResponse, p: Prefs) -> bool {
+    if p.auto == AutoCopy::Styled && p.prefer_tool && r.video_player_link.is_some() && r.tool_link() == r.video_player_link.as_deref() {
+        return r.video_player_styled_link.is_none() && r.styled_link_pending && !r.file_id.is_empty();
+    }
     if p.auto == AutoCopy::Off || r.styled_link.is_some() || !r.styled_link_pending || r.file_id.is_empty() {
         return false;
     }
@@ -71,6 +74,8 @@ pub fn collect(r: &UploadCompleteResponse, p: Prefs) -> Vec<LinkItem> {
         ("text_reader_styled", "Text reader (styled)", r.text_reader_styled_link.as_deref()),
         ("player", "Player", r.audio_player_link.as_deref()),
         ("player_styled", "Player (styled)", r.audio_player_styled_link.as_deref()),
+        ("video_player", "Video player", r.video_player_link.as_deref()),
+        ("video_block", "Discord block", r.video_player_styled_link.as_deref()),
     ];
     v.retain(|(_, _, u)| u.is_some_and(|u| !u.is_empty()));
     let def = default_url(r, p);
@@ -172,16 +177,23 @@ fn file_out(f: FileResult) -> FileOut {
 }
 
 /// Poll `GET /api/upload/styled-link/:id` like the app (once a second, up to ~40 s).
-pub async fn poll_styled(client: &Client, file_id: &str) -> Option<String> {
+pub async fn poll_styled(client: &Client, file_id: &str) -> Option<StyledLinkStatus> {
     for _ in 0..41 {
         tokio::time::sleep(Duration::from_secs(1)).await;
         if let Ok(st) = client.styled_link(file_id).await {
             if st.ready {
-                return st.styled_link;
+                return Some(st);
             }
         }
     }
     None
+}
+
+/// Fills in what the server finished after the upload.
+pub fn apply_styled(r: &mut UploadCompleteResponse, st: StyledLinkStatus) {
+    r.styled_link_pending = false;
+    r.styled_link = st.styled_link.or(r.styled_link.take());
+    r.video_player_styled_link = st.video_player_styled_link.or(r.video_player_styled_link.take());
 }
 
 /// Wait for every pending styled link (agent mode: the answer must be complete).
@@ -196,9 +208,8 @@ pub async fn resolve_pending(client: &Client, fin: &mut Finished) {
         }
     }
     for (i, job) in jobs {
-        if let (Ok(Some(link)), Ok(r)) = (job.await, &mut fin.files[i].result) {
-            r.styled_link = Some(link);
-            r.styled_link_pending = false;
+        if let (Ok(Some(st)), Ok(r)) = (job.await, &mut fin.files[i].result) {
+            apply_styled(r, st);
         }
     }
 }
@@ -256,6 +267,26 @@ mod tests {
         assert_eq!(items.iter().filter(|i| i.default).count(), 1);
         assert!(items.iter().any(|i| i.kind == "player"));
         assert!(collect(&r, prefs(AutoCopy::Off)).iter().all(|i| !i.default));
+    }
+
+    #[test]
+    fn a_video_gives_its_player_and_the_chat_block() {
+        // the server's answer right after the upload, then what the poll adds
+        let mut r: UploadCompleteResponse = serde_json::from_str(
+            r#"{"link":"https://x/files/video/a.mp4","type":"video","fileId":"id1","styledLinkPending":true,
+                "videoPlayerLink":"https://x/files/players/a_player.html"}"#,
+        )
+        .unwrap();
+        assert_eq!(default_url(&r, prefs(AutoCopy::Normal)).as_deref(), Some("https://x/files/players/a_player.html"));
+        assert!(default_waits_for_styled(&r, prefs(AutoCopy::Styled)));
+        assert!(!default_waits_for_styled(&r, prefs(AutoCopy::Normal)));
+        let block = "[a.mp4 - TVFS Video Player](https://x/files/players/a_player.html)\n[TVFS Direct](https://x/files/video/a.mp4)";
+        let st = serde_json::json!({ "ready": true, "styledLink": "[a.mp4](https://x/files/video/a.mp4)", "videoPlayerStyledLink": block });
+        apply_styled(&mut r, serde_json::from_value(st).unwrap());
+        assert!(!default_waits_for_styled(&r, prefs(AutoCopy::Styled)));
+        assert_eq!(default_url(&r, prefs(AutoCopy::Styled)).as_deref(), Some(block));
+        let kinds: Vec<_> = collect(&r, prefs(AutoCopy::Styled)).iter().map(|i| i.kind).collect();
+        assert_eq!(kinds, ["direct", "styled", "video_player", "video_block"]);
     }
 
     #[test]

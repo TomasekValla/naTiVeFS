@@ -67,6 +67,11 @@ impl UploadFile {
         }
     }
 
+    /// Path of a file from a folder in a public batch; none for loose and anonymized files.
+    pub fn batch_path(&self) -> Option<String> {
+        (!self.folder.is_empty() && self.anon_name.is_none()).then(|| self.share_path())
+    }
+
     /// Toggle the anonymize button: a fresh random name each time it is switched on.
     pub fn set_anonymized(&mut self, on: bool) {
         self.anon_name = on.then(|| anon_name(&self.ext));

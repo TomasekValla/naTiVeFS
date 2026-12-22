@@ -1100,10 +1100,14 @@ fn show_single(ui: &MainWindow, shared: &Arc<Shared>, r: &UploadCompleteResponse
     ui.set_reader_link(reader.clone().into());
     ui.set_pill_reader(pill(2, read_label));
     ui.set_pill_reader_styled(if reader_styled.is_some() { pill(1, read_style_label) } else { hidden_pill() });
-    let player = r.audio_player_link.clone().unwrap_or_default();
+    let player = r.player_link().unwrap_or_default().to_owned();
+    let video = r.audio_player_link.is_none() && r.video_player_link.is_some();
     ui.set_player_link(player.clone().into());
     ui.set_pill_player(pill(3, "Copy Player Link"));
-    ui.set_pill_player_styled(if r.audio_player_styled_link.is_some() { pill(1, "Copy Player Styled") } else { hidden_pill() });
+    ui.set_pill_player_styled(if video && pending {
+        // the block carries the video's details: it comes with the styled link
+        PillState { show: true, icon: 5, label: "Processing…".into(), enabled: false }
+    } else if r.audio_player_styled_link.is_some() { pill(1, "Copy Player Styled") } else { hidden_pill() });
     ui.set_batch_rows(ModelRc::default());
     ui.set_result_visible(true);
     let generation = with_state(|s| {
@@ -1159,14 +1163,35 @@ fn poll_styled(ui: &MainWindow, shared: &Arc<Shared>, file_id: String, generatio
             if let Ok(st) = shared.client.styled_link(&file_id).await {
                 if st.ready {
                     if let Some(link) = st.styled_link {
-                        on_ui(&weak, move |ui| styled_ready(ui, Some(link), generation));
+                        let block = st.video_player_styled_link;
+                        on_ui(&weak, move |ui| {
+                            video_block_ready(ui, block, generation);
+                            styled_ready(ui, Some(link), generation);
+                        });
                         return;
                     }
                 }
             }
         }
-        on_ui(&weak, move |ui| styled_ready(ui, None, generation));
+        on_ui(&weak, move |ui| {
+            video_block_ready(ui, None, generation);
+            styled_ready(ui, None, generation);
+        });
     });
+}
+
+/// The chat block of a video (player link + direct link), or its button away when there is none.
+fn video_block_ready(ui: &MainWindow, block: Option<String>, generation: u64) {
+    let is_video = with_state(|s| {
+        let video = s.result.generation == generation && !s.result.player.is_empty() && s.result.player_styled.is_none();
+        if video {
+            s.result.player_styled = block.clone();
+        }
+        video
+    });
+    if is_video {
+        ui.set_pill_player_styled(if block.is_some() { pill(1, "Copy Discord Block") } else { hidden_pill() });
+    }
 }
 
 fn styled_ready(ui: &MainWindow, link: Option<String>, generation: u64) {
@@ -1217,7 +1242,7 @@ fn show_batch(ui: &MainWindow, shared: &Arc<Shared>, b: &BatchCompleteResponse, 
                 link: r.link.clone().into(),
                 styled: styled.into(),
                 reader: r.text_reader_link.clone().or(r.md_reader_link.clone()).unwrap_or_default().into(),
-                player: r.audio_player_link.clone().unwrap_or_default().into(),
+                player: r.player_link().unwrap_or_default().into(),
             }
         })
         .collect();

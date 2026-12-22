@@ -273,7 +273,7 @@ impl Shared {
         if r.file_id.is_empty() {
             return;
         }
-        let kind = if r.audio_player_link.as_deref() == Some(tool) { 2 } else { 1 };
+        let kind = if r.player_link() == Some(tool) { 2 } else { 1 };
         let mut data = self.local.lock().unwrap();
         let cutoff = now_ms() - RECENT_MAX_AGE_MS;
         data.tool_links.retain(|_, v| v.2 > cutoff);

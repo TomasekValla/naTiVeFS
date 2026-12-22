@@ -223,6 +223,9 @@ pub struct UploadInit {
     pub expiration_minutes: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_id: Option<String>,
+    /// `folder/sub/name.jpg` for a file from a folder in a batch (the page's link preview shows the folder tree).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
     /// Marks a recording made with the app's voice recorder; omitted when false so old servers see no change.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub voice_note: bool,
@@ -302,15 +305,24 @@ pub struct UploadCompleteResponse {
     #[serde(default)]
     pub audio_player_styled_link: Option<String>,
     #[serde(default)]
+    pub video_player_link: Option<String>,
+    /// The chat block of a video (player link + `TVFS Direct`): arrives with the styled link, not with the upload.
+    #[serde(default)]
+    pub video_player_styled_link: Option<String>,
+    #[serde(default)]
     pub track_bpm: Option<f64>,
     #[serde(default)]
     pub voice_note: bool,
 }
 
 impl UploadCompleteResponse {
-    /// Reader (Markdown first) or audio player page, if the server made one.
+    /// Reader (Markdown first) or audio / video player page, if the server made one.
     pub fn tool_link(&self) -> Option<&str> {
-        self.md_reader_link.as_deref().or(self.text_reader_link.as_deref()).or(self.audio_player_link.as_deref())
+        self.md_reader_link.as_deref().or(self.text_reader_link.as_deref()).or(self.player_link())
+    }
+
+    pub fn player_link(&self) -> Option<&str> {
+        self.audio_player_link.as_deref().or(self.video_player_link.as_deref())
     }
 
     pub fn tool_styled_link(&self) -> Option<&str> {
@@ -318,6 +330,7 @@ impl UploadCompleteResponse {
             .as_deref()
             .or(self.text_reader_styled_link.as_deref())
             .or(self.audio_player_styled_link.as_deref())
+            .or(self.video_player_styled_link.as_deref())
     }
 }
 
@@ -329,6 +342,8 @@ pub struct StyledLinkStatus {
     pub ready: bool,
     #[serde(default)]
     pub styled_link: Option<String>,
+    #[serde(default)]
+    pub video_player_styled_link: Option<String>,
     #[serde(default)]
     pub thumbnail: Option<String>,
 }
@@ -510,6 +525,7 @@ mod tests {
             upload_mode: "weak".into(),
             expiration_minutes: 60,
             batch_id: None,
+            relative_path: None,
             voice_note: false,
             ai_generated: None,
             keep_location: false,

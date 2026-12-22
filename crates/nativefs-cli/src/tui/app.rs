@@ -34,7 +34,7 @@ pub enum Msg {
     /// The system dialog was closed without a choice.
     PickCancelled,
     Finished(Box<Finished>, f64),
-    Styled(String, Option<String>),
+    Styled(String, Option<tvfs_core::models::StyledLinkStatus>),
     /// What a link for the downloader holds.
     DlResolved(Result<crate::download::Plan, String>),
     /// The newest release, when it is newer than this build.
@@ -1091,14 +1091,14 @@ impl App {
         self.auto_copy();
     }
 
-    fn on_styled(&mut self, id: &str, link: Option<String>) {
+    fn on_styled(&mut self, id: &str, status: Option<tvfs_core::models::StyledLinkStatus>) {
         let mut idx = None;
         for (i, f) in self.result.fin.files.iter_mut().enumerate() {
             if let Ok(r) = &mut f.result {
                 if r.file_id == id {
                     r.styled_link_pending = false;
-                    if link.is_some() {
-                        r.styled_link = link.clone();
+                    if let Some(st) = status.clone() {
+                        links::apply_styled(r, st);
                     }
                     idx = Some(i);
                 }

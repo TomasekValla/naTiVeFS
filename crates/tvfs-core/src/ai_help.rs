@@ -82,7 +82,8 @@ single-value option (`--expire`, `--confirm`) twice is an error.
 ## Output
 
 Per file: name, `file_id` (`id:` line in text output), size and every link the server returned (direct, styled,
-reader/player pages and their styled variants). Then `skipped` files, total time and average speed. Keep the id if
+reader/player pages and their styled variants; a video also gets `video_player`, its player page, and `video_block`,
+two lines to paste into Discord: the player and the direct file, which plays right in the chat). Then `skipped` files, total time and average speed. Keep the id if
 the upload may have to be deleted later (`rm` takes it).
 
 The ONE link to give to the user is marked `<- send this one (the user's Auto copy setting)` in text output and is

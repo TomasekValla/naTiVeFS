@@ -11,7 +11,7 @@ rust-version.workspace = true
 [dependencies]
 ebur128 = "0.1"
 rustfft = "6"
-symphonia = { version = "0.6", default-features = false, features = ["flac", "wav", "pcm", "mp3", "aac", "isomp4", "alac", "vorbis", "ogg", "aiff"] }
+symphonia = { version = "0.6", default-features = false, features = ["flac", "wav", "pcm", "mp3", "aac", "isomp4", "alac", "vorbis", "ogg", "aiff", "id3v2", "id3v1", "ape"] }
 
 # ALSA is loaded at runtime (libasound.so.2), no build-time headers
 [target.'cfg(target_os = "linux")'.dependencies]

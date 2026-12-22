@@ -536,7 +536,9 @@ async fn batch_of_two_large_files_overlaps_and_completes_the_batch() {
     let (pa, a) = data_file(dir.path(), "a.bin", 26 * MIB, 10);
     let (pb, b) = data_file(dir.path(), "b.bin", 26 * MIB, 11);
     let (pc, _) = data_file(dir.path(), "c.txt", 1000, 12);
-    let files = vec![inspect(&pa, None).unwrap(), inspect(&pb, None).unwrap(), inspect(&pc, None).unwrap()];
+    let mut files = vec![inspect(&pa, None).unwrap(), inspect(&pb, None).unwrap(), inspect(&pc, None).unwrap()];
+    files[0].folder = "trip/day1".into();
+    files[2].folder = "trip".into();
     let up = uploader(&server.uri(), Arc::new(ResumeStore::in_memory()));
     let (report, run, max_req) = run_upload(&up, request(files, ChunkMode::Fixed { count: 3, size_mb: 2 })).await;
     let Outcome::Batch { files, batch } = report.outcome else { panic!("batch expected") };
@@ -549,7 +551,11 @@ async fn batch_of_two_large_files_overlaps_and_completes_the_batch() {
     // every request carried the batch id
     for up in state.uploads.lock().unwrap().values() {
         assert_eq!(up.init["batchId"], "batch_1");
+        // files from a folder say where they were, loose ones do not
+        let folder = up.init.get("relativePath").and_then(|p| p.as_str());
+        assert_eq!(folder, (up.init["filename"] == "a.bin").then_some("trip/day1/a.bin"));
     }
+    assert_eq!(field(&state.small.lock().unwrap()[0], "relativePath").as_deref(), Some("trip/c.txt"));
     assert_eq!(field(&state.small.lock().unwrap()[0], "batchId").as_deref(), Some("batch_1"));
     // b started before a was assembled (pipelined), and the run never exceeded 3 connections
     let log = state.log.lock().unwrap();

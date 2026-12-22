@@ -168,3 +168,34 @@ impl Decoder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Silent MPEG-1 Layer 3 frames, 128 kbit/s, 44.1 kHz, stereo.
+    fn mp3(frames: usize) -> Vec<u8> {
+        let mut frame = vec![0u8; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+        frame.repeat(frames)
+    }
+
+    #[test]
+    fn a_cover_in_the_tag_is_not_taken_for_audio() {
+        // cover bytes that look like MPEG Layer 1 frames in a row (32 kbit/s, 44.1 kHz: 32 bytes each)
+        let mut cover = vec![0u8; 4096];
+        for i in 0..8 {
+            cover[1024 + i * 32..][..4].copy_from_slice(&[0xff, 0xff, 0x10, 0x00]);
+        }
+        let mut file = b"ID3\x03\x00\x00".to_vec();
+        let size = cover.len() + 10;
+        file.extend([(size >> 21) as u8 & 0x7f, (size >> 14) as u8 & 0x7f, (size >> 7) as u8 & 0x7f, size as u8 & 0x7f]);
+        file.extend(b"PRIV");
+        file.extend((cover.len() as u32).to_be_bytes());
+        file.extend([0, 0]);
+        file.extend(&cover);
+        file.extend(mp3(20));
+        let d = Decoder::open_bytes(file, Some("mp3")).unwrap();
+        assert_eq!((d.info().codec.as_str(), d.info().rate, d.info().channels), ("MP3", 44100, 2));
+    }
+}
