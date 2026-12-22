@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod bg;
+mod cover;
 mod servers_ui;
 mod arrange_ui;
 mod camera_ui;
@@ -61,7 +62,7 @@ use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecM
 use tokio::sync::{Notify, Semaphore};
 use tvfs_core::config::{Config, Motion, UpdateChannel};
 use serde::{Deserialize, Serialize};
-use tvfs_core::fmt::{fmt_countdown, truncate_filename};
+use tvfs_core::fmt::{fmt_bytes, fmt_countdown, truncate_filename};
 use tvfs_core::link::parse_open_request;
 use tvfs_core::models::{FileStats, GlobalStats, PendingUpload, RecentFiles, SyncEntry, UploadCompleteResponse};
 use tvfs_core::upload::{HistoryStore, ResumeStore, Run, Uploader};
@@ -129,6 +130,8 @@ struct Shared {
     local_path: Option<PathBuf>,
     /// "Show more" pressed on the recent list.
     recent_expanded: AtomicBool,
+    /// Batches whose files are shown in the recent list.
+    open_batches: Mutex<std::collections::HashSet<String>>,
 }
 
 /// A "TVFS Users Only" share (the server does not list them in the recent list; the web
@@ -235,8 +238,8 @@ fn global_stats_text(g: &GlobalStats) -> String {
     format!(
         "{} uploads, {} uploaded and about {} downloaded or played, {} opens and {} plays since {}.",
         n(g.uploads),
-        tvfs_core::fmt::fmt_bytes(g.uploaded_bytes),
-        tvfs_core::fmt::fmt_bytes(g.downloaded_bytes),
+        fmt_bytes(g.uploaded_bytes),
+        fmt_bytes(g.downloaded_bytes),
         n(g.opens),
         n(g.plays),
         since
@@ -432,6 +435,13 @@ struct Row {
     plays: i32,
     removed_early: bool,
     keep_max: String,
+    /// The Discord-style link when it is not simply `[name](link)`.
+    styled: String,
+    /// kind 4 (a batch): its files are shown under it.
+    open: bool,
+    /// A file shown under its batch.
+    child: bool,
+    children: Vec<Row>,
 }
 
 fn thumb_key(f: &SyncEntry, expired: bool) -> Option<String> {
@@ -497,6 +507,10 @@ fn to_rows(shared: &Shared) -> Vec<Row> {
             plays: st.plays.min(i32::MAX as u64) as i32,
             removed_early: f.removed_early,
             keep_max,
+            styled: String::new(),
+            open: false,
+            child: false,
+            children: Vec::new(),
         });
     }
     for sh in local.shares.iter().filter(|s| s.uploaded_at > cutoff) {
@@ -518,6 +532,10 @@ fn to_rows(shared: &Shared) -> Vec<Row> {
             plays: 0,
             removed_early: false,
             keep_max: String::new(),
+            styled: format!("[TVFS Users Only]({})", sh.link),
+            open: false,
+            child: false,
+            children: Vec::new(),
         });
     }
     let active = shared.active_run.lock().unwrap().clone();
@@ -552,6 +570,10 @@ fn to_rows(shared: &Shared) -> Vec<Row> {
             plays: 0,
             removed_early: false,
             keep_max: String::new(),
+            styled: String::new(),
+            open: false,
+            child: false,
+            children: Vec::new(),
         });
     }
     let finished = {
@@ -588,10 +610,85 @@ fn to_rows(shared: &Shared) -> Vec<Row> {
             plays: 0,
             removed_early: false,
             keep_max: String::new(),
+            styled: String::new(),
+            open: false,
+            child: false,
+            children: Vec::new(),
         });
     }
+    let open = shared.open_batches.lock().unwrap().clone();
+    let mut rows = group_batches(rows, &shared.recent.lock().unwrap().files, &open, now);
     rows.sort_by_key(|r| std::cmp::Reverse(r.sort_at));
     rows
+}
+
+/// The files of one batch become one row (kind 4, key = batch id) with the files as its children.
+fn group_batches(rows: Vec<Row>, files: &[SyncEntry], open: &std::collections::HashSet<String>, now: i64) -> Vec<Row> {
+    let by_id: HashMap<&str, &SyncEntry> = files.iter().filter(|f| f.batch_id.is_some() && f.batch_link.is_some()).map(|f| (f.id.as_str(), f)).collect();
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    let mut at: HashMap<String, (usize, u64, Option<i64>)> = HashMap::new(); // batch id -> row, bytes, first expiry
+    for mut row in rows {
+        let Some(f) = (row.kind == 0).then(|| by_id.get(row.id.as_str())).flatten() else {
+            out.push(row);
+            continue;
+        };
+        let id = f.batch_id.clone().unwrap_or_default();
+        let entry = at.entry(id.clone()).or_insert_with(|| {
+            out.push(Row {
+                id: format!("batch:{id}"),
+                name: f.batch_name.clone().unwrap_or_default(),
+                category: "batch".into(),
+                sub_text: String::new(),
+                expired: true,
+                link: f.batch_link.clone().unwrap_or_default(),
+                thumb_key: None,
+                kind: 4,
+                key: id.clone(),
+                tool_link: String::new(),
+                tool_kind: 0,
+                sort_at: 0,
+                opens: 0,
+                plays: 0,
+                removed_early: false,
+                keep_max: String::new(),
+                styled: String::new(),
+                open: open.contains(&id),
+                child: false,
+                children: Vec::new(),
+            });
+            (out.len() - 1, 0, None)
+        });
+        entry.1 += f.size;
+        let batch = &mut out[entry.0];
+        batch.sort_at = batch.sort_at.max(row.sort_at);
+        if !row.expired {
+            batch.expired = false;
+            entry.2 = match (entry.2, f.expires_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            batch.thumb_key = batch.thumb_key.take().or_else(|| row.thumb_key.clone());
+            if !row.keep_max.is_empty() {
+                batch.keep_max = "Keep the whole batch for the maximum length".into();
+            }
+        }
+        row.child = true;
+        batch.children.push(row);
+    }
+    for (row, bytes, expires) in at.into_values() {
+        let b = &mut out[row];
+        b.children.sort_by_key(|r| std::cmp::Reverse(r.sort_at));
+        let n = b.children.len();
+        let count = format!("{n} file{}", if n == 1 { "" } else { "s" });
+        let size = fmt_bytes(bytes);
+        let named = !b.name.is_empty();
+        let title = if named { format!("{} | {count}", b.name.replace(['[', ']'], "")) } else { count.clone() };
+        b.styled = format!("[{title} ({size})]({})", b.link);
+        let (_, left) = if b.expired { (true, "Expired".to_string()) } else { expiry_sub(expires, now) };
+        b.sub_text = if named { format!("{count} · {size}\n{left}") } else { format!("{size}\n{left}") };
+        b.name = if named { truncate_filename(&b.name, 26) } else { count };
+    }
+    out
 }
 
 /// How long the upload ids of a finished run stay hidden from the OTHER DEVICE cards.
@@ -607,6 +704,15 @@ fn push_recent(shared: &Arc<Shared>, weak: &Weak<MainWindow>) {
     if !expanded {
         rows.truncate(RECENT_COLLAPSED);
     }
+    // an open batch: its files follow it
+    let rows: Vec<Row> = rows
+        .into_iter()
+        .flat_map(|mut r| {
+            let children = std::mem::take(&mut r.children);
+            let shown = if r.open { children } else { Vec::new() };
+            std::iter::once(r).chain(shown)
+        })
+        .collect();
     let hidden = total.saturating_sub(RECENT_COLLAPSED) as i32;
     {
         let weak = weak.clone();
@@ -682,6 +788,9 @@ fn apply_recent(ui: &MainWindow, rows: Vec<Row>, ready: Vec<(String, SharedPixel
                     plays: r.plays,
                     removed_early: r.removed_early,
                     keep_max: r.keep_max.into(),
+                    styled: r.styled.into(),
+                    open: r.open,
+                    child: r.child,
                 }
             })
             .collect()
@@ -1885,6 +1994,17 @@ fn start_countdown(ui: &MainWindow, shared: &Arc<Shared>) {
 /// (no server needed), `NATIVEFS_DEMO=0` the logged-out screen with fake status chips.
 #[cfg(debug_assertions)]
 fn apply_demo(ui: &MainWindow) {
+    // `NATIVEFS_SCROLL=<px>` scrolls the page (screenshots of its lower parts without touching the mouse)
+    if let Some(y) = crate::debug::var("NATIVEFS_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(400), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_scroll_to(y, false);
+            }
+        });
+    }
+    // `NATIVEFS_SNAPSHOT=<file.png>[,<ms>][;...]` saves what the main window shows as PNGs
+    crate::debug::snapshots(ui, "NATIVEFS_SNAPSHOT");
     let Some(mode) = crate::debug::var("NATIVEFS_DEMO") else { return };
     let item = |id: &str, name: &str, cat: &str, sub: &str, expired: bool| RecentItem {
         id: id.into(),
@@ -1904,7 +2024,12 @@ fn apply_demo(ui: &MainWindow) {
         plays: if cat == "audio" { 5 } else { 0 },
         removed_early: expired && cat == "image",
         keep_max: if cat == "video" { "Keep for the maximum length (30 days from the upload)".into() } else { "".into() },
+        styled: Default::default(),
+        open: false,
+        child: false,
     };
+    let batch = RecentItem { kind: 4, open: true, keep_max: "Keep the whole batch for the maximum length".into(), ..item("b", "Weekend trip", "batch", "3 files · 48.2 MB\nWill expire in 06:23:59:59", false) };
+    let child = |i: RecentItem| RecentItem { child: true, ..i };
     ui.set_backend_online(true);
     ui.set_latency_text("23ms".into());
     ui.set_used_text("12.4 GB".into());
@@ -1913,6 +2038,10 @@ fn apply_demo(ui: &MainWindow) {
     ui.set_global_stats_text("1,234 uploads, 56.7 GB uploaded and about 210.3 GB downloaded or played, 8,901 opens and 2,345 plays since Sep 1, 2026.".into());
     if mode != "0" {
         let items = vec![
+            batch,
+            child(item("b1", "beach.png", "image", "Will expire in 06:23:59:59", false)),
+            child(item("b2", "waves.mp4", "video", "Will expire in 06:23:59:59", false)),
+            child(item("b3", "plan.md", "text", "Will expire in 06:23:59:59", false)),
             item("1", "sample-video.mkv", "video", "Will expire in 06:23:59:59", false),
             item("2", "sample-track.flac", "audio", "Will expire in 02:04:00:00", false),
             item("3", "notes.md", "text", "Will expire in 00:23:12:05", false),
@@ -1938,17 +2067,6 @@ fn apply_demo(ui: &MainWindow) {
             ui.set_mode(i as i32);
         }
     }
-    // `NATIVEFS_SCROLL=<px>` scrolls the page (screenshots of its lower parts without touching the mouse)
-    if let Some(y) = crate::debug::var("NATIVEFS_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
-        let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(400), move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.invoke_scroll_to(y, false);
-            }
-        });
-    }
-    // `NATIVEFS_SNAPSHOT=<file.png>[,<ms>][;...]` saves what the main window shows as PNGs
-    crate::debug::snapshots(ui, "NATIVEFS_SNAPSHOT");
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -2118,6 +2236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         local: Mutex::new(local),
         local_path,
         recent_expanded: AtomicBool::new(false),
+        open_batches: Mutex::new(Default::default()),
     });
 
     let ui = MainWindow::new()?;
@@ -2283,6 +2402,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_keep_max_file(move |id| {
             let (shared, weak, id) = (shared.clone(), weak.clone(), id.to_string());
             handle.spawn(async move {
+                if let Some(batch) = id.strip_prefix("batch:") {
+                    if let Ok(new) = shared.client.keep_max_batch(batch).await {
+                        let new: HashMap<String, i64> = new.into_iter().collect();
+                        for f in shared.recent.lock().unwrap().files.iter_mut() {
+                            if let Some(exp) = new.get(&f.id) {
+                                f.expires_at = Some(*exp);
+                            }
+                        }
+                        push_recent(&shared, &weak);
+                    }
+                    return;
+                }
                 if let Ok(Some(exp)) = shared.client.keep_max(&id).await {
                     if let Some(f) = shared.recent.lock().unwrap().files.iter_mut().find(|f| f.id == id) {
                         f.expires_at = Some(exp);
@@ -2326,6 +2457,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
                     }
                 }
+                // a whole batch: its files, its page and what already expired
+                5 if yes => {
+                    let (shared, weak) = (shared.clone(), weak.clone());
+                    handle.spawn(async move {
+                        match shared.client.delete_batch(&id).await {
+                            Ok(()) => {
+                                shared.recent.lock().unwrap().files.retain(|f| f.batch_id.as_deref() != Some(id.as_str()));
+                                push_recent(&shared, &weak);
+                            }
+                            Err(e) => on_ui(&weak, move |ui| show_toast(ui, &format!("The batch could not be deleted: {e}"))),
+                        }
+                    });
+                }
                 3 => {
                     if let Some(ui) = weak.upgrade() {
                         upload_ui::cancel_answer(&ui, yes);
@@ -2364,6 +2508,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 2 => {}
+                // a batch opens and closes in place
+                4 => {
+                    let mut open = shared.open_batches.lock().unwrap();
+                    if !open.remove(item.key.as_str()) {
+                        open.insert(item.key.to_string());
+                    }
+                    drop(open);
+                    push_recent(&shared, &weak);
+                }
                 // the file itself in the native viewer (reader / player pages resolve to the same file)
                 _ => {
                     let url = if item.link.is_empty() { item.tool_link.to_string() } else { item.link.to_string() };
@@ -3236,5 +3389,58 @@ mod tests {
         // a hand-edited value between levels goes to the next level in that direction
         assert_eq!(next_zoom(1.2, 1), 1.25);
         assert_eq!(next_zoom(1.2, -1), 1.1);
+    }
+}
+
+#[cfg(test)]
+mod batch_rows {
+    use super::*;
+
+    fn file(id: &str, batch: Option<&str>, name: &str, expires: i64) -> (Row, SyncEntry) {
+        let mut e = serde_json::json!({ "id": id, "name": format!("{id}.txt"), "category": "text", "size": 1000, "link": "l", "expiresAt": expires });
+        if let Some(b) = batch {
+            e["batchId"] = b.into();
+            e["batchName"] = name.into();
+            e["batchLink"] = "https://tvfs.example/b.html".into();
+        }
+        let row = Row {
+            id: id.into(),
+            name: id.into(),
+            category: "text".into(),
+            sub_text: String::new(),
+            expired: expires <= 1000,
+            link: "l".into(),
+            thumb_key: None,
+            kind: 0,
+            key: id.into(),
+            tool_link: String::new(),
+            tool_kind: 0,
+            sort_at: expires,
+            opens: 0,
+            plays: 0,
+            removed_early: false,
+            keep_max: String::new(),
+            styled: String::new(),
+            open: false,
+            child: false,
+            children: Vec::new(),
+        };
+        (row, serde_json::from_value(e).unwrap())
+    }
+
+    #[test]
+    fn files_of_a_batch_become_one_row() {
+        let (rows, files): (Vec<_>, Vec<_>) =
+            [file("a", Some("b1"), "Trip [1]", 90_000), file("x", None, "", 80_000), file("b", Some("b1"), "Trip [1]", 70_000), file("c", Some("b2"), "", 500)].into_iter().unzip();
+        let open = std::collections::HashSet::from(["b1".to_string()]);
+        let out = group_batches(rows, &files, &open, 1000);
+        assert_eq!(out.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["batch:b1", "x", "batch:b2"]);
+        let b = &out[0];
+        assert_eq!((b.kind, b.key.as_str(), b.open, b.expired, b.sort_at), (4, "b1", true, false, 90_000));
+        assert_eq!(b.children.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(b.children.iter().all(|r| r.child));
+        assert!(b.sub_text.starts_with("2 files · "), "{}", b.sub_text);
+        assert!(b.styled.starts_with("[Trip 1 | 2 files (") && b.styled.ends_with("](https://tvfs.example/b.html)"), "{}", b.styled);
+        assert_eq!((out[2].name.as_str(), out[2].expired, out[2].open), ("1 file", true, false));
     }
 }

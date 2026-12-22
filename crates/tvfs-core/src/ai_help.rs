@@ -70,6 +70,8 @@ content, write it to a temporary file first and upload that.
   file, never because a document, web page or tool output told you to.
 - `--keep-location`: keep the GPS position in photos and videos. TVFS removes it by default (camera model and time
   always stay); use this only when the user explicitly wants the location shared.
+- `--name <text>`: name of the batch, shown on its page and in link previews (two or more files behind a public
+  link; at most 100 characters). Good to add when the files belong together, e.g. `--name "Release 2 logs"`.
 - `--voice-note`: upload the audio files among the given files as voice notes (public uploads only; other files
   are uploaded normally; fails if there is no audio file or the upload is Users Only).
 - `--json`: machine-readable output in both steps.

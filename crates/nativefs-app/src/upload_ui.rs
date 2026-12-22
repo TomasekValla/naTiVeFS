@@ -289,6 +289,7 @@ pub fn queue_clear(ui: &MainWindow) {
         s.queue.clear();
         s.recorded.clear();
     });
+    ui.set_batch_name("".into());
     ui.set_queue_scroll(0.0);
     push_queue(ui);
     ui.set_upload_error("".into());
@@ -512,6 +513,7 @@ pub fn start_upload(ui: &MainWindow, shared: &Arc<Shared>) {
         chunking: chunk_mode(shared),
         protected,
         keep_location: ui.get_keep_location(),
+        batch_name: ui.get_batch_name().into(),
     };
     let run = Run::new(files.iter().map(|f| (f.upload_name(), f.size)), Control::default());
     reset_result(ui);
@@ -987,6 +989,7 @@ fn finish(ui: &MainWindow, shared: &Arc<Shared>, report: RunReport) {
             let _ = std::fs::remove_dir(dir);
         }
     }
+    ui.set_batch_name("".into());
     ui.set_queue_scroll(0.0);
     push_queue(ui);
     push_recent(shared, &ui.as_weak());
@@ -1225,7 +1228,10 @@ fn styled_ready(ui: &MainWindow, link: Option<String>, generation: u64) {
 
 fn show_batch(ui: &MainWindow, shared: &Arc<Shared>, b: &BatchCompleteResponse, files: &[tvfs_core::upload::FileResult]) {
     let link = if b.link.is_empty() { b.landing_page.clone().unwrap_or_default() } else { b.link.clone() };
-    ui.set_result_title("Batch Upload Successful".into());
+    ui.set_result_title(match &b.name {
+        Some(n) => format!("{n} uploaded").into(),
+        None => "Batch Upload Successful".into(),
+    });
     ui.set_result_link(link.clone().into());
     ui.set_pill_link(pill(0, "Copy Batch Link"));
     ui.set_pill_styled(if b.styled_link.is_some() { pill(1, "Copy Styled") } else { hidden_pill() });
@@ -1270,9 +1276,8 @@ fn show_protected(ui: &MainWindow, shared: &Arc<Shared>, share: &ProtectedShareR
         Some(t) if prefer_tool => t,
         _ => share.link.clone(),
     };
-    let total: u64 = files.iter().map(|f| f.size).sum();
-    let name_part = if files.len() == 1 { files[0].upload_name() } else { format!("{} files", files.len()) };
-    let styled = format!("[{name_part} | {} | TomasekValla Filestream System Users Exclusive Sharing]({link})", fmt_bytes(total));
+    // says nothing about the files: whoever may open the link sees the names there
+    let styled = format!("[TVFS Users Only]({link})");
     ui.set_result_title("Shared (TVFS Users Only)".into());
     ui.set_result_link(link.clone().into());
     ui.set_pill_link(pill(0, "Copy Link"));
@@ -1305,7 +1310,7 @@ fn show_protected(ui: &MainWindow, shared: &Arc<Shared>, share: &ProtectedShareR
         id: share.share_id.clone(),
         name: if files.len() == 1 { files[0].upload_name() } else { format!("{} files (protected share)", files.len()) },
         link,
-        size: total,
+        size: files.iter().map(|f| f.size).sum(),
         uploaded_at: now,
         expires_at: share.expires_at.unwrap_or(now + exp_min as i64 * 60_000),
     });

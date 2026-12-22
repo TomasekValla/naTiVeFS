@@ -126,7 +126,7 @@ fn voice_note_row_only_with_audio_and_users_only_limit() {
     app.screen = app::Screen::Menu;
     app.picker.selected.clear();
     app.open_paths(vec![txt, mp3]);
-    assert!(app.opts.has_audio() && app.opts.rows() == 5);
+    assert!(app.opts.has_audio() && app.opts.rows() == 5 + usize::from(!app.opts.users_only));
     app.opts.users_only = false;
     assert!(dump(&mut app, 100, 40).contains("Audio  Voice note"));
     // the focus starts on the expiry; the files with a choice of their own are the rows above it
@@ -180,4 +180,39 @@ fn options_keep_the_chips_and_the_public_warning_on_small_terminals() {
         assert!(d.contains("14d") && d.contains("5m"), "{w}x{h}\n{d}");
         assert!(d.contains("The link will be public") && d.contains("start the upload"), "{w}x{h}\n{d}");
     }
+}
+
+#[test]
+fn a_batch_gets_its_name_typed_on_its_row() {
+    let (mut app, _rt) = test_app();
+    app.user = Some("demo".into());
+    app.screen = app::Screen::Menu;
+    let d = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = ["a.zip", "b.zip"].iter().map(|n| d.path().join(n)).collect();
+    for p in &paths {
+        std::fs::write(p, "x").unwrap();
+    }
+    app.open_paths(paths);
+    app.opts.users_only = false;
+    let row = app.opts.kinds().iter().position(|k| *k == app::OptKind::BatchName).unwrap();
+    app.opts.row = row;
+    for c in "My trip!".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Backspace);
+    assert_eq!(app.opts.name, "My trip");
+    assert!(dump(&mut app, 100, 40).contains("Batch name: My trip"));
+    app.opts.name = "x".repeat(200).chars().take(99).collect();
+    key(&mut app, KeyCode::Char('y'));
+    key(&mut app, KeyCode::Char('z'));
+    assert!(app.opts.name.ends_with("xy"), "bounded at 100");
+    // an empty name: Backspace goes back as everywhere else; Users Only shares and single files have no name
+    app.opts.name.clear();
+    key(&mut app, KeyCode::Backspace);
+    assert_ne!(app.screen, app::Screen::Options);
+    app.opts.users_only = true;
+    assert!(!app.opts.kinds().contains(&app::OptKind::BatchName));
+    app.opts.users_only = false;
+    app.opts.files.truncate(1);
+    assert!(!app.opts.kinds().contains(&app::OptKind::BatchName));
 }

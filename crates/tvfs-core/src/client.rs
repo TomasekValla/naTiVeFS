@@ -167,6 +167,19 @@ impl Client {
         Ok(r.expires_at)
     }
 
+    /// `POST /api/batch/:id/keep-max`: the same for every file of a batch. Returns (file id, expiry in ms).
+    pub async fn keep_max_batch(&self, batch_id: &str) -> Result<Vec<(String, i64)>> {
+        let url = self.endpoint(&format!("api/batch/{}/keep-max", path_segment(batch_id)))?;
+        let r: BatchKeepMaxResponse = Self::json(self.http.post(url)).await?;
+        Ok(r.files.into_iter().filter_map(|f| Some((f.id, f.expires_at?))).collect())
+    }
+
+    /// `DELETE /api/batch/:id`: all files of a batch and its page.
+    pub async fn delete_batch(&self, batch_id: &str) -> Result<()> {
+        let _ = Self::check(self.http.delete(self.endpoint(&format!("api/batch/{}", path_segment(batch_id)))?).send().await?).await?;
+        Ok(())
+    }
+
     /// `DELETE /api/expired/:id`: remove the "this file has expired" page of a gone file.
     pub async fn delete_expired_page(&self, file_id: &str) -> Result<()> {
         let url = self.endpoint(&format!("api/expired/{}", path_segment(file_id)))?;
@@ -394,9 +407,12 @@ impl Client {
         Ok(())
     }
 
-    /// `POST /api/upload/batch/init` -> batch id.
-    pub async fn batch_init(&self, expiration_minutes: u32) -> Result<String> {
-        let body = serde_json::json!({ "expirationMinutes": expiration_minutes });
+    /// `POST /api/upload/batch/init` -> batch id. `name`: what the batch page and its link preview are called.
+    pub async fn batch_init(&self, expiration_minutes: u32, name: Option<&str>) -> Result<String> {
+        let mut body = serde_json::json!({ "expirationMinutes": expiration_minutes });
+        if let Some(n) = name {
+            body["name"] = n.into();
+        }
         let r: BatchInitResponse = Self::json(self.http.post(self.endpoint("api/upload/batch/init")?).json(&body)).await?;
         Ok(r.batch_id)
     }
@@ -534,6 +550,44 @@ mod download_tests {
                 .insert_header("Content-Range", format!("bytes {a}-{b}/{total}").as_str())
                 .set_body_bytes(self.0[a..=b].to_vec())
         }
+    }
+
+    #[tokio::test]
+    async fn whole_batches_are_kept_and_deleted() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/batch/batch_1/keep-max"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"files":[{"id":"a","expiresAt":5},{"id":"b","expiresAt":null}]}"#))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE")).and(path("/api/batch/batch_1")).respond_with(ResponseTemplate::new(200).set_body_string(r#"{"deleted":2}"#)).mount(&server).await;
+        let client = Client::with_base(&server.uri()).unwrap();
+        assert_eq!(client.keep_max_batch("batch_1").await.unwrap(), [("a".to_string(), 5)]);
+        client.delete_batch("batch_1").await.unwrap();
+        assert!(client.delete_batch("other").await.is_err());
+    }
+
+    /// The page behind a Users Only link says nothing: the app asks for the share instead.
+    #[tokio::test]
+    async fn users_only_picture_behind_the_login_page() {
+        let server = MockServer::start().await;
+        let gate = "<html><title>TVFS Users Only</title></html>";
+        Mock::given(method("GET")).and(path("/files/protected/tools/ab12_1_view.html")).respond_with(ResponseTemplate::new(200).set_body_string(gate)).mount(&server).await;
+        Mock::given(method("GET")).and(path("/api/protected/ab12/view/1")).respond_with(ResponseTemplate::new(200).set_body_string("<title>cat.png</title>")).mount(&server).await;
+        let meta = r#"{"id":"ab12","files":[{"index":0,"relativePath":"a.txt","size":1},{"index":1,"relativePath":"x/cat.png","size":2}]}"#;
+        Mock::given(method("GET")).and(path("/api/protected/ab12/meta")).respond_with(ResponseTemplate::new(200).set_body_string(meta)).mount(&server).await;
+        let client = Client::with_base(&server.uri()).unwrap();
+        let link = url::Url::parse(&format!("{}/files/protected/tools/ab12_1_view.html", server.uri())).unwrap();
+        let crate::content::Resolved::Content(c) = crate::content::resolve(&client, &link).await.unwrap() else { panic!("not a file") };
+        assert_eq!((c.name.as_str(), c.url), ("cat.png", format!("{}/api/protected/ab12/file/1", server.uri())));
+        assert_eq!(c.page, link.as_str());
+        // without a login
+        let closed = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/files/protected/tools/ab12_1_view.html")).respond_with(ResponseTemplate::new(200).set_body_string(gate)).mount(&closed).await;
+        Mock::given(method("GET")).and(path("/api/protected/ab12/view/1")).respond_with(ResponseTemplate::new(403)).mount(&closed).await;
+        let client = Client::with_base(&closed.uri()).unwrap();
+        let link = url::Url::parse(&format!("{}/files/protected/tools/ab12_1_view.html", closed.uri())).unwrap();
+        assert!(matches!(crate::content::resolve(&client, &link).await, Err(crate::Error::Unauthorized)));
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ pub mod resume;
 pub mod run;
 pub mod stats;
 
-pub use engine::{protected_limit_message, Event, FileResult, Outcome, RunReport, UploadRequest, Uploader, PROTECTED_MAX_FILES};
+pub use engine::{clean_batch_name, protected_limit_message, Event, FileResult, Outcome, RunReport, UploadRequest, Uploader, BATCH_NAME_MAX, PROTECTED_MAX_FILES};
 pub use file::{inspect, walk_folder, AiLevel, Rejected, UploadFile};
 pub use plan::{ChunkMode, ChunkPlan};
 pub use resume::{ResumeRecord, ResumeStore};

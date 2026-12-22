@@ -146,6 +146,8 @@ pub struct Config {
     /// Loop and visualizer switches (remembered like on the web).
     pub audio_loop: bool,
     pub audio_visualizer: bool,
+    /// The cover turns like a record (off: a still picture).
+    pub audio_spin_cover: bool,
     /// Rack volume 0-100 % (a boost above 100 % is never remembered, like the web).
     pub audio_volume: f64,
     /// The full preset list is open ("More").
@@ -208,6 +210,7 @@ impl Default for Config {
             audio_normalize: true,
             audio_loop: false,
             audio_visualizer: true,
+            audio_spin_cover: true,
             audio_volume: 100.0,
             audio_presets_open: false,
             audio_eq_presets_open: false,

@@ -178,6 +178,8 @@ pub struct AgentArgs {
     pub voice_note: bool,
     /// Keep the GPS location in photos and videos (the server removes it by default).
     pub keep_location: bool,
+    /// Name of the batch (empty = none).
+    pub name: String,
     /// Delete this own upload (by file id) instead of uploading.
     pub delete: Option<String>,
     /// Allow `--delete` for an id that is not among the recent uploads.
@@ -208,6 +210,7 @@ impl AgentArgs {
             include_hidden: false,
             voice_note: false,
             keep_location: false,
+            name: String::new(),
             delete: None,
             force_unknown_id: false,
             download: None,
@@ -263,6 +266,7 @@ Upload options:
   --skip-unsupported  skip files TVFS cannot take (no extension, over 10 GB) instead of failing; they are listed as skipped
   --include-hidden    folders: also take dot files / dot folders and secret-looking files (*.pem, *.key, id_rsa*,
                       .env*, *.p12, *.pfx, credentials*, ...), which are left out and listed as skipped by default
+  --name <text>       name of the batch, shown on its page and in link previews (two or more files, public link)
   --voice-note        upload the audio files as voice notes (public uploads only; needs at least one audio file)
   --keep-location     keep the GPS location in photos and videos (TVFS removes it by default; camera and time always stay)
   --json              machine-readable output (includes the file_id of every upload); errors are JSON on stdout too
@@ -365,6 +369,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     let mut positional: Vec<PathBuf> = Vec::new();
     let (mut anonymize, mut users_only, mut public, mut skip_unsupported) = (false, false, false, false);
     let (mut include_hidden, mut voice_note, mut force_unknown_id, mut keep_location) = (false, false, false, false);
+    let mut batch_name: Option<String> = None;
     let mut delete: Option<String> = None;
     let mut download: Option<String> = None;
     let mut out: Option<String> = None;
@@ -408,6 +413,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
             "--include-hidden" => include_hidden = true,
             "--voice-note" => voice_note = true,
             "--keep-location" => keep_location = true,
+            "--name" => {
+                let v = value("a batch name", &mut i)?;
+                let v = tvfs_core::upload::clean_batch_name(&v).ok_or("--name needs a batch name")?;
+                once(&mut batch_name, "--name", v)?;
+            }
             "--force-unknown-id" => force_unknown_id = true,
             "--delete" => {
                 let v = value("a file id", &mut i)?;
@@ -462,7 +472,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
     if users_only && public {
         return Err("--users-only and --public exclude each other".into());
     }
-    let upload_only = anonymize || users_only || public || skip_unsupported || include_hidden || voice_note || keep_location || expire.is_some();
+    let upload_only = anonymize || users_only || public || skip_unsupported || include_hidden || voice_note || keep_location || batch_name.is_some() || expire.is_some();
     if direct || choose || upload_only || confirm.is_some() || json || delete.is_some() || force_unknown_id || download.is_some() || out.is_some() || zip || list || pick.is_some() {
         if !direct {
             return Err("these options need --direct-no-cli-ui (the AI agent mode)".into());
@@ -501,7 +511,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
                 return Err("--delete cannot be combined with --choose-file-directly".into());
             }
             if upload_only {
-                return Err("--delete cannot be combined with the upload options (--expire, --anonymize, --users-only, --public, --skip-unsupported, --include-hidden, --voice-note, --keep-location)".into());
+                return Err("--delete cannot be combined with the upload options (--expire, --anonymize, --users-only, --public, --skip-unsupported, --include-hidden, --voice-note, --keep-location, --name)".into());
             }
             let id = id.trim().to_owned();
             if id.is_empty() {
@@ -538,6 +548,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
             include_hidden,
             voice_note,
             keep_location,
+            name: batch_name.unwrap_or_default(),
             ..AgentArgs::base(json, confirm)
         }));
     }
@@ -765,7 +776,7 @@ mod tests {
     fn every_flag_is_in_both_help_texts() {
         for flag in [
             "--direct-no-cli-ui", "--choose-file-directly", "--expire", "--anonymize", "--users-only", "--public", "--skip-unsupported", "--include-hidden",
-            "--voice-note", "--keep-location", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--zip", "--pick", "--list", "--ai-help", "--theme",
+            "--voice-note", "--keep-location", "--name", "--json", "--confirm", "--delete", "--force-unknown-id", "--download", "--out", "--zip", "--pick", "--list", "--ai-help", "--theme",
         ] {
             assert!(HELP.contains(flag), "HELP lacks {flag}");
             if flag != "--theme" && flag != "--ai-help" {

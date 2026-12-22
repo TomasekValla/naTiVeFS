@@ -10,7 +10,7 @@ use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, StandardTag, StandardVisualKey};
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::Error;
@@ -25,6 +25,16 @@ pub struct SourceFormat {
     pub bits: Option<u32>,
     /// Short codec name for the UI ("FLAC", "MP3", ...).
     pub codec: String,
+}
+
+/// What the file says about the song; only what it has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Song {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// The embedded cover as it is in the file (JPEG, PNG, ...).
+    pub cover: Option<Vec<u8>>,
 }
 
 pub struct Decoder {
@@ -95,6 +105,41 @@ impl Decoder {
 
     pub fn info(&self) -> &SourceFormat {
         &self.info
+    }
+
+    /// Title, artist, album and cover from the tags read while opening the file.
+    pub fn song(&mut self) -> Song {
+        fn set(to: &mut Option<String>, v: &str) {
+            let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
+            if to.is_none() && !v.is_empty() {
+                *to = Some(v.chars().take(200).collect());
+            }
+        }
+        let mut song = Song::default();
+        let (mut front, mut any) = (None, None);
+        let mut log = self.format.metadata();
+        // the first tag block wins: an old ID3v1 tag at the end of the file cuts names at 30 characters
+        while let Some(rev) = log.current() {
+            for part in std::iter::once(&rev.media).chain(rev.per_track.iter().map(|t| &t.metadata)) {
+                for tag in &part.tags {
+                    match &tag.std {
+                        Some(StandardTag::TrackTitle(v)) => set(&mut song.title, v),
+                        Some(StandardTag::Artist(v)) => set(&mut song.artist, v),
+                        Some(StandardTag::Album(v)) => set(&mut song.album, v),
+                        _ => {}
+                    }
+                }
+                for v in part.visuals.iter().filter(|v| !v.data.is_empty()) {
+                    let slot = if v.usage == Some(StandardVisualKey::FrontCover) { &mut front } else { &mut any };
+                    slot.get_or_insert_with(|| v.data.to_vec());
+                }
+            }
+            if log.pop().is_none() {
+                break;
+            }
+        }
+        song.cover = front.or(any);
+        song
     }
 
     pub fn total_frames(&self) -> Option<u64> {

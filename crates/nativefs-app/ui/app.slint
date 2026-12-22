@@ -697,6 +697,8 @@ export component MainWindow inherits Window {
     // "Location in photos and videos" (the web's #locationSection): shown when photos or videos are queued
     in property <bool> has-media;
     in-out property <bool> keep-location;
+    // the web's #batchName: several files behind a public link
+    in-out property <string> batch-name;
     // Settings > TVFS in numbers (accounts only; empty = card hidden)
     in property <string> global-stats-text;
     // Settings > Expired pages: how many months an expired link says "This file has expired" (0, 1, 3, 6, 12)
@@ -1728,6 +1730,41 @@ export component MainWindow inherits Window {
                                         cat := TouchArea { enabled: !root.uploading; mouse-cursor: MouseCursor.pointer; clicked => { root.queue-clear(); } }
                                     }
                                 }
+                                if root.queue.length > 1 && !root.access-users : HorizontalLayout {
+                                    Rectangle {
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: Palette.glass;
+                                        border-width: 1px;
+                                        border-color: bn.has-focus ? Palette.accent : Palette.border;
+                                        Rectangle {
+                                            x: 13px;
+                                            width: parent.width - 26px;
+                                            clip: true;
+                                            bn := TextInput {
+                                                width: parent.width;
+                                                height: parent.height;
+                                                text <=> root.batch-name;
+                                                enabled: !root.uploading;
+                                                font-size: 13.6px;
+                                                color: Palette.text;
+                                                vertical-alignment: center;
+                                                single-line: true;
+                                            }
+                                        }
+                                        Text {
+                                            x: 13px;
+                                            width: parent.width - 26px;
+                                            height: parent.height;
+                                            visible: root.batch-name == "";
+                                            text: "Batch name (optional)";
+                                            font-size: 13.6px;
+                                            color: Palette.dim.with-alpha(0.6);
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
                                 queue-view := Rectangle {
                                     property <length> list-h: root.queue.length * QueueMetrics.row + root.queue-audio-rows * (QueueMetrics.two-line - QueueMetrics.row) + max(0, root.queue.length - 1) * 4px;
                                     height: min(root.queue-box, self.list-h);
@@ -2425,34 +2462,45 @@ export component MainWindow inherits Window {
                             }
                             VerticalLayout {
                                 spacing: Look.compact ? 6px : 10px;
-                                for item in root.recent : RecentRow {
-                                    item: item;
-                                    copied-kind: root.recent-copied-id == item.id ? root.recent-copied-kind : -1;
-                                    copy => { root.copy-recent(item.id, item.link, 0); }
-                                    copy-styled => { root.copy-recent(item.id, "[" + item.name + "](" + item.link + ")", 1); }
-                                    open => { root.recent-open(item); }
-                                    forget => { root.forget-unfinished(item.key); }
-                                    keep-max => { root.keep-max-file(item.id); }
-                                    remove(shift) => {
-                                        root.confirm-id = item.kind == 0 || item.kind == 3 ? item.id : item.key;
-                                        if (shift) {
-                                            root.confirm-answer(item.kind == 0 && item.expired ? 4 : item.kind == 0 || item.kind == 3 ? 1 : 2, root.confirm-id, true);
-                                        } else if (item.kind == 0 && item.expired) {
-                                            // the file itself is already gone: this removes its "expired" page and the list item
-                                            root.confirm-title = "Remove the expired page?";
-                                            root.confirm-text = "The link will no longer say the file expired; it will simply not exist.";
-                                            root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
-                                            root.confirm-kind = 4;
-                                        } else if (item.kind == 0 || item.kind == 3) {
-                                            root.confirm-title = "Delete this file?";
-                                            root.confirm-text = "\"" + item.name + "\" will be permanently deleted from the server right now.";
-                                            root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
-                                            root.confirm-kind = 1;
-                                        } else {
-                                            root.confirm-title = "Delete unfinished upload?";
-                                            root.confirm-text = "This will delete everything already uploaded for \"" + item.name + "\" from the server right now.";
-                                            root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
-                                            root.confirm-kind = 2;
+                                for item in root.recent : Rectangle {
+                                    height: recent-row.height;
+                                    recent-row := RecentRow {
+                                        // the files of an open batch are set in
+                                        x: item.child ? 18px : 0px;
+                                        width: parent.width - self.x;
+                                        item: item;
+                                        copied-kind: root.recent-copied-id == item.id ? root.recent-copied-kind : -1;
+                                        copy => { root.copy-recent(item.id, item.link, 0); }
+                                        copy-styled => { root.copy-recent(item.id, item.styled != "" ? item.styled : "[" + item.name + "](" + item.link + ")", 1); }
+                                        open => { root.recent-open(item); }
+                                        forget => { root.forget-unfinished(item.key); }
+                                        keep-max => { root.keep-max-file(item.id); }
+                                        remove(shift) => {
+                                            root.confirm-id = item.kind == 0 || item.kind == 3 ? item.id : item.key;
+                                            if (shift) {
+                                                root.confirm-answer(item.kind == 4 ? 5 : item.kind == 0 && item.expired ? 4 : item.kind == 0 || item.kind == 3 ? 1 : 2, root.confirm-id, true);
+                                            } else if (item.kind == 4) {
+                                                root.confirm-title = "Delete the whole batch?";
+                                                root.confirm-text = "\"" + item.name + "\": all its files and its page will be permanently deleted from the server right now.";
+                                                root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
+                                                root.confirm-kind = 5;
+                                            } else if (item.kind == 0 && item.expired) {
+                                                // the file itself is already gone: this removes its "expired" page and the list item
+                                                root.confirm-title = "Remove the expired page?";
+                                                root.confirm-text = "The link will no longer say the file expired; it will simply not exist.";
+                                                root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
+                                                root.confirm-kind = 4;
+                                            } else if (item.kind == 0 || item.kind == 3) {
+                                                root.confirm-title = "Delete this file?";
+                                                root.confirm-text = "\"" + item.name + "\" will be permanently deleted from the server right now.";
+                                                root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
+                                                root.confirm-kind = 1;
+                                            } else {
+                                                root.confirm-title = "Delete unfinished upload?";
+                                                root.confirm-text = "This will delete everything already uploaded for \"" + item.name + "\" from the server right now.";
+                                                root.confirm-note = "Tip: hold Shift while clicking delete next time to skip this prompt.";
+                                                root.confirm-kind = 2;
+                                            }
                                         }
                                     }
                                 }

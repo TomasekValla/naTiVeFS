@@ -97,6 +97,13 @@ pub struct SyncEntry {
     /// The server ran out of space and removed the file before its time.
     #[serde(default)]
     pub removed_early: bool,
+    /// The batch this file was uploaded in (absent on older servers), its name and its page.
+    #[serde(default)]
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub batch_name: Option<String>,
+    #[serde(default)]
+    pub batch_link: Option<String>,
 }
 
 /// Opens / plays of one own file (each address counted once per hour), `bytes` = about how much was sent.
@@ -153,6 +160,21 @@ pub struct AccountSettings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeepMaxResponse {
+    #[serde(default, deserialize_with = "lenient_i64")]
+    pub expires_at: Option<i64>,
+}
+
+/// `POST /api/batch/:id/keep-max`: the new expiry of every file.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchKeepMaxResponse {
+    #[serde(default)]
+    pub files: Vec<BatchFileExpiry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchFileExpiry {
+    pub id: String,
     #[serde(default, deserialize_with = "lenient_i64")]
     pub expires_at: Option<i64>,
 }
@@ -361,6 +383,9 @@ pub struct BatchInitResponse {
 pub struct BatchCompleteResponse {
     #[serde(default)]
     pub batch_id: String,
+    /// The batch name as the server keeps it.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Landing page (`/files/batch/<id>.html`).
     #[serde(default)]
     pub link: String,

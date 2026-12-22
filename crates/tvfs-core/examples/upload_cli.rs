@@ -62,7 +62,7 @@ async fn main() {
     let uploader = Uploader::new(client.clone(), Arc::new(ResumeStore::open(&resume_path)), Arc::new(HistoryStore::in_memory()));
     let control = Control::default();
     let run = Run::new(files.iter().map(|f| (f.upload_name(), f.size)), control.clone());
-    let req = UploadRequest { files, expiration_minutes: expiry, remove_timestamp: status.tier == 2, chunking, protected, keep_location: false };
+    let req = UploadRequest { files, expiration_minutes: expiry, remove_timestamp: status.tier == 2, chunking, protected, keep_location: false, batch_name: String::new() };
 
     let printer = {
         let run = run.clone();

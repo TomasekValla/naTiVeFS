@@ -25,7 +25,8 @@ export struct RecentItem {
     link: string,
     has-thumb: bool,
     thumb: image,
-    // 0 = uploaded file, 1 = NOT FINISHED (this device), 2 = OTHER DEVICE, 3 = "TVFS Users Only" share (kept locally)
+    // 0 = uploaded file, 1 = NOT FINISHED (this device), 2 = OTHER DEVICE, 3 = "TVFS Users Only" share (kept locally),
+    // 4 = a batch
     kind: int,
     // NOT FINISHED: the resume key; OTHER DEVICE: the upload id
     key: string,
@@ -40,6 +41,12 @@ export struct RecentItem {
     removed-early: bool,
     // "Keep for the maximum length (7 days from the upload)": the button's tooltip; empty = no button
     keep-max: string,
+    // the Discord-style link when it is not simply [name](link)
+    styled: string,
+    // kind 4 = a batch: whether its files are shown under it
+    open: bool,
+    // a file under its batch
+    child: bool,
 }
 
 // One file in the upload queue (the web's `.file-row`).
@@ -701,7 +708,7 @@ export component RecentRow inherits Rectangle {
     TouchArea {
         x: 0px;
         width: info.x + info.width;
-        enabled: root.item.kind != 2 && !root.item.expired;
+        enabled: root.item.kind != 2 && (!root.item.expired || root.item.kind == 4);
         mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.open(); }
     }
@@ -732,7 +739,8 @@ export component RecentRow inherits Rectangle {
                     height: 22px;
                     colorize: Palette.accent;
                     opacity: 0.85;
-                    source: root.unfinished ? @image-url("../../../assets/img/icon-file.svg")
+                    source: root.item.kind == 4 ? @image-url("../../../assets/img/icon-folder.svg")
+                        : root.unfinished ? @image-url("../../../assets/img/icon-file.svg")
                         : root.item.category == "audio" ? @image-url("../../../assets/img/icon-audio.svg")
                         : root.item.category == "video" || root.item.category == "videos" ? @image-url("../../../assets/img/icon-video.svg")
                         : root.item.category == "image" || root.item.category == "pictures" ? @image-url("../../../assets/img/icon-image.svg")
@@ -744,7 +752,19 @@ export component RecentRow inherits Rectangle {
             alignment: center;
             spacing: 2px;
             horizontal-stretch: 1;
-            Text { text: root.item.name; font-size: 13.6px; font-weight: 700; color: Palette.text; overflow: elide; }
+            HorizontalLayout {
+                spacing: 6px;
+                if root.item.kind == 4 : VerticalLayout {
+                    alignment: center;
+                    Path {
+                        width: root.item.open ? 9px : 6px;
+                        height: root.item.open ? 6px : 9px;
+                        commands: root.item.open ? "M 0 0 L 9 0 L 4.5 6 Z" : "M 0 0 L 6 4.5 L 0 9 Z";
+                        fill: Palette.dim;
+                    }
+                }
+                Text { text: root.item.name; font-size: 13.6px; font-weight: 700; color: Palette.text; overflow: elide; horizontal-stretch: 1; }
+            }
             // the narrow column has no badge: its line says it ("Removed early")
             Text {
                 text: root.tight && root.item.expired && root.item.removed-early ? "Removed early" : root.item.sub-text;

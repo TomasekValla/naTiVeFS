@@ -115,3 +115,13 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   (.txt / .md) are chosen per file. On a narrow terminal (a phone) the big logo slides instead of being cut.
 - Termux (Android): the installer picks the headless build and `$PREFIX/bin`; the static build looks up DNS itself
   where `/etc/resolv.conf` is missing.
+
+## Batches, covers and Users Only links (1.5)
+- A batch can have a name (app, TUI, `--name`): it is on its page, in link previews and in "Recently uploaded".
+- "Recently uploaded" shows a batch as one row like the web: copy, keep for the maximum length and delete act on the
+  whole batch; opened, its files follow as set-in rows that can still be deleted one by one.
+- Audio player: the cover inside the file is shown as a spinning record or, switched off, as a still square; title,
+  artist, album and file name have their own lines. The record (grooves, rim, hole) is drawn into the picture once, so
+  a frame only rotates a texture; it turns only while playing and visible. Files without a cover keep the old disc.
+- TVFS Users Only links say nothing about the files: the copied styled link is `[TVFS Users Only](link)`, and the page
+  behind a file link is an empty login page. The app asks the server for the viewer with its login instead.

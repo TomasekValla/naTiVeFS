@@ -48,7 +48,7 @@ pub fn decode_square(data: &[u8], px: u32) -> Option<SharedPixelBuffer<Rgba8Pixe
     }
     let side = w.min(h);
     let cropped = image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    let px = px.clamp(16, 256);
+    let px = px.clamp(16, 512);
     let small = image::imageops::resize(&cropped, px, px, FilterType::Triangle);
     Some(SharedPixelBuffer::clone_from_slice(small.as_raw(), px, px))
 }

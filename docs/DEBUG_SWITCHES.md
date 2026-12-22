@@ -8,7 +8,7 @@ Shipped behaviour (also in release builds), read by `tvfs-core` / the link route
 | Variable | What it does |
 |---|---|
 | `NATIVEFS_CONFIG=<file>` | Uses this config file instead of the one in the config folder. Debug builds also keep their login in `session.json` beside it instead of the system keychain. |
-| `NATIVEFS_BASE_URL=<url>` | Talks to another TVFS server (local test server). |
+| `NATIVEFS_BASE_URL=<url>` | Set while **building**: the build talks to that TVFS server. For a running build use `naTiVeFS-cli login --instance <url>` with the same `NATIVEFS_CONFIG`. |
 | `NATIVEFS_LINK_FALLBACK=<unix time>` | Set by `naTiVeFS-link` on the browser it starts as a fallback; a second fallback within 30 s is not opened (loop guard). Not meant to be set by hand. |
 
 Debug builds only:

@@ -589,6 +589,7 @@ fn draw_options(app: &mut App, f: &mut Frame, body: Rect) {
                 if app.opts.keep_location { "The GPS position stays in the files." } else { "The GPS position is removed on the server; the camera, time and the rest stay. Videos up to 1 GB." },
             ),
             OptKind::Names => ("File names:", if app.opts.anonymize { "Random names, same extensions." } else { "The files keep their names." }),
+            OptKind::BatchName => ("Batch name:", "Optional. Shown on the batch page and in link previews."),
             OptKind::Expiry | OptKind::File(_) => continue,
         };
         if !compact {
@@ -601,7 +602,23 @@ fn draw_options(app: &mut App, f: &mut Frame, body: Rect) {
         spans.push(Span::raw(" "));
         hits.push((Rect::new(inner.x, y, lw as u16, 1), Hit::OptRow(row)));
         let pw: usize = choices.iter().map(|c| c.chars().count() + 2).sum();
-        if lw + pw <= w {
+        if *kind == OptKind::BatchName {
+            // a text row: the end of a long name stays visible while typing
+            let focus = app.opts.row == row;
+            let room = w.saturating_sub(lw + usize::from(focus));
+            let n = app.opts.name.chars().count();
+            let shown: String = app.opts.name.chars().skip(n.saturating_sub(room)).collect();
+            if n == 0 && !focus {
+                spans.push(Span::styled(fit("none", room), Style::new().fg(t.dim)));
+            } else {
+                spans.push(Span::styled(shown, Style::new().fg(t.text).add_modifier(Modifier::BOLD)));
+            }
+            if focus {
+                spans.push(Span::styled("▏", Style::new().fg(t.accent2)));
+            }
+            hits.push((Rect::new(inner.x + lw as u16, y, (w.saturating_sub(lw)) as u16, 1), Hit::OptRow(row)));
+            lines.push(Line::from(spans));
+        } else if lw + pw <= w {
             spans.extend(pills(&mut hits, row, choices, app.opts.index(*kind), true, inner.x + lw as u16, y));
             lines.push(Line::from(spans));
         } else {

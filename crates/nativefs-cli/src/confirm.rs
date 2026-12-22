@@ -98,7 +98,7 @@ impl Drop for Lock {
 }
 
 /// Hash of the exact file list and options a code is bound to.
-pub fn binding(files: &[UploadFile], expire_min: u32, protected: bool, anonymize: bool, keep_location: bool, account: &str) -> String {
+pub fn binding(files: &[UploadFile], expire_min: u32, protected: bool, anonymize: bool, keep_location: bool, batch_name: &str, account: &str) -> String {
     let mut data = String::new();
     for f in files {
         data.push_str(&format!("{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\n", f.path.display(), f.size, f.modified_ms, f.upload_name(), f.voice_note));
@@ -107,6 +107,9 @@ pub fn binding(files: &[UploadFile], expire_min: u32, protected: bool, anonymize
     // only when set, so codes made before this option existed stay valid
     if keep_location {
         data.push_str(";keep_location");
+    }
+    if !batch_name.is_empty() {
+        data.push_str(&format!(";name={batch_name}"));
     }
     sha256_hex(data.as_bytes())
 }
@@ -227,10 +230,10 @@ mod tests {
     #[test]
     fn code_is_single_use_and_bound() {
         let dir = tempfile::tempdir().unwrap();
-        let b = binding(&[file("a.txt", 5, 1)], 1440, false, false, false, "u");
+        let b = binding(&[file("a.txt", 5, 1)], 1440, false, false, false, "", "u");
         let code = issue(dir.path(), &b, 1000).unwrap();
         assert_eq!(code.len(), 9);
-        let other = binding(&[file("a.txt", 6, 1)], 1440, false, false, false, "u");
+        let other = binding(&[file("a.txt", 6, 1)], 1440, false, false, false, "", "u");
         assert_eq!(consume(dir.path(), &code, &other, 2000), Err(ConfirmError::Mismatch));
         // the lowercase / dash-less form works, and only once
         assert_eq!(consume(dir.path(), &code.to_lowercase().replace('-', ""), &b, 2000), Ok(()));
@@ -240,7 +243,7 @@ mod tests {
     #[test]
     fn codes_expire_after_ten_minutes() {
         let dir = tempfile::tempdir().unwrap();
-        let b = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "u");
+        let b = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "u");
         let code = issue(dir.path(), &b, 0).unwrap();
         assert_eq!(consume(dir.path(), &code, &b, VALID_MS + 1), Err(ConfirmError::Expired));
         assert_eq!(consume(dir.path(), &code, &b, 1), Err(ConfirmError::Unknown));
@@ -250,25 +253,26 @@ mod tests {
 
     #[test]
     fn binding_covers_files_mtime_and_options() {
-        let a = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "u");
-        assert_ne!(a, binding(&[file("a.txt", 5, 2)], 60, false, false, false, "u"));
-        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 120, false, false, false, "u"));
-        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, true, false, false, "u"));
-        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, true, false, "u"));
-        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, true, "u"));
-        assert_ne!(a, binding(&[file("b.txt", 5, 1)], 60, false, false, false, "u"));
-        assert_eq!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, false, "u"));
-        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, false, "other"));
+        let a = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "u");
+        assert_ne!(a, binding(&[file("a.txt", 5, 2)], 60, false, false, false, "", "u"));
+        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 120, false, false, false, "", "u"));
+        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, true, false, false, "", "u"));
+        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, true, false, "", "u"));
+        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, true, "", "u"));
+        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, false, "Trip", "u"));
+        assert_ne!(a, binding(&[file("b.txt", 5, 1)], 60, false, false, false, "", "u"));
+        assert_eq!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "u"));
+        assert_ne!(a, binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "other"));
     }
 
     #[test]
     fn anonymize_and_users_only_changes_refuse_the_code() {
         let dir = tempfile::tempdir().unwrap();
         let f = [file("a.txt", 5, 1)];
-        let code = issue(dir.path(), &binding(&f, 60, false, false, false, "u"), 0).unwrap();
-        assert_eq!(consume(dir.path(), &code, &binding(&f, 60, false, true, false, "u"), 1), Err(ConfirmError::Mismatch));
-        assert_eq!(consume(dir.path(), &code, &binding(&f, 60, true, false, false, "u"), 1), Err(ConfirmError::Mismatch));
-        assert_eq!(consume(dir.path(), &code, &binding(&f, 60, false, false, false, "u"), 1), Ok(()));
+        let code = issue(dir.path(), &binding(&f, 60, false, false, false, "", "u"), 0).unwrap();
+        assert_eq!(consume(dir.path(), &code, &binding(&f, 60, false, true, false, "", "u"), 1), Err(ConfirmError::Mismatch));
+        assert_eq!(consume(dir.path(), &code, &binding(&f, 60, true, false, false, "", "u"), 1), Err(ConfirmError::Mismatch));
+        assert_eq!(consume(dir.path(), &code, &binding(&f, 60, false, false, false, "", "u"), 1), Ok(()));
     }
 
     #[test]
@@ -277,7 +281,7 @@ mod tests {
         let code = issue(dir.path(), &delete_binding("abc"), 0).unwrap();
         assert_eq!(consume(dir.path(), &code, &delete_binding("abd"), 1), Err(ConfirmError::Mismatch));
         // an upload binding never matches a delete code
-        assert_eq!(consume(dir.path(), &code, &binding(&[file("a.txt", 5, 1)], 60, false, false, false, "u"), 1), Err(ConfirmError::Mismatch));
+        assert_eq!(consume(dir.path(), &code, &binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "u"), 1), Err(ConfirmError::Mismatch));
         assert_eq!(consume(dir.path(), &code, &delete_binding("abc"), 1), Ok(()));
         assert_eq!(consume(dir.path(), &code, &delete_binding("abc"), 1), Err(ConfirmError::Unknown));
     }
@@ -285,7 +289,7 @@ mod tests {
     #[test]
     fn parallel_consumers_use_a_code_once() {
         let dir = tempfile::tempdir().unwrap();
-        let b = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "u");
+        let b = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "u");
         let code = issue(dir.path(), &b, 0).unwrap();
         let wins: usize = std::thread::scope(|sc| {
             let hs: Vec<_> = (0..8).map(|_| sc.spawn(|| consume(dir.path(), &code, &b, 1).is_ok() as usize)).collect();
@@ -299,7 +303,7 @@ mod tests {
     fn a_truncated_store_is_treated_as_empty_and_replaced() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cli-confirm.json"), "[{\"code\":\"AB").unwrap();
-        let b = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "u");
+        let b = binding(&[file("a.txt", 5, 1)], 60, false, false, false, "", "u");
         let code = issue(dir.path(), &b, 0).unwrap();
         assert_eq!(consume(dir.path(), &code, &b, 1), Ok(()));
     }

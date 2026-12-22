@@ -78,6 +78,8 @@ pub struct BatchFile {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BatchPage {
     pub id: String,
+    /// The name the uploader gave it (empty = none).
+    pub name: String,
     pub files: Vec<BatchFile>,
     pub page_link: String,
     pub page_styled: String,
@@ -289,6 +291,7 @@ pub fn parse_batch_page(html: &str) -> Option<BatchPage> {
     let files: Vec<BatchFile> = json_after(html, "const files =")?;
     Some(BatchPage {
         id: json_after(html, "const batchId =").unwrap_or_default(),
+        name: json_after(html, "const batchName =").unwrap_or_default(),
         page_link: json_after(html, "const pageLink =").unwrap_or_default(),
         page_styled: json_after(html, "const pageStyled =").unwrap_or_default(),
         subtitle: paragraph(html, "subtitle"),
@@ -324,12 +327,25 @@ pub async fn resolve(client: &Client, link: &Url) -> Result<Resolved> {
             let id = file.trim_end_matches(".html");
             Ok(Resolved::Share { meta: share_meta(client, id).await?, page: page.to_owned() })
         }
-        ["files", "protected", "tools", _] | ["files", "players", ..] | ["files", "text", ..] if html_page => {
+        ["files", "protected", "tools", _] if html_page => {
+            // older servers put the player or reader itself behind the link, newer ones an empty login page
+            let gate = fetch_page(client, link).await?;
+            if let Some(c) = parse_tool_page(&gate, page) {
+                return trusted_content(c, link).map(Resolved::Content);
+            }
+            let view = viewer_url(link).ok_or_else(|| not_understood("share file link"))?;
+            if let Some(c) = fetch_page(client, &view).await.map(|html| parse_tool_page(&html, page)).or_else(|e| if matches!(e, Error::Unauthorized) { Err(e) } else { Ok(None) })? {
+                return trusted_content(c, link).map(Resolved::Content);
+            }
+            // pictures: the file itself
+            let (id, index) = tool_target(link).ok_or_else(|| not_understood("share file link"))?;
+            let meta = share_meta(client, &id).await?;
+            let f = meta.files.iter().find(|f| f.index == index).ok_or_else(|| not_understood("share file link"))?;
+            Ok(Resolved::Content(Content { page: page.to_owned(), ..meta.content(client.base(), f) }))
+        }
+        ["files", "players", ..] | ["files", "text", ..] if html_page => {
             let html = fetch_page(client, link).await?;
-            let c = parse_audio_page(&html, page)
-                .or_else(|| parse_video_page(&html, page))
-                .or_else(|| parse_reader_page(&html, page))
-                .ok_or_else(|| not_understood("player page"))?;
+            let c = parse_tool_page(&html, page).ok_or_else(|| not_understood("player page"))?;
             trusted_content(c, link).map(Resolved::Content)
         }
         ["api", "protected", id, "file", index] => {
@@ -341,6 +357,24 @@ pub async fn resolve(client: &Client, link: &Url) -> Result<Resolved> {
         ["files", _, .., name] if !html_page => Ok(Resolved::Content(file_content(link, page, false, (*name).to_owned()))),
         _ => Ok(Resolved::Browser(page.to_owned())),
     }
+}
+
+fn parse_tool_page(html: &str, page: &str) -> Option<Content> {
+    parse_audio_page(html, page).or_else(|| parse_video_page(html, page)).or_else(|| parse_reader_page(html, page))
+}
+
+/// Share id and file index of `/files/protected/tools/<id>_<index>_<tool>.html`.
+fn tool_target(link: &Url) -> Option<(String, u32)> {
+    let file = link.path().strip_prefix("/files/protected/tools/")?;
+    let mut parts = file.split('_');
+    let id = parts.next().filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))?;
+    Some((id.to_owned(), parts.next()?.parse().ok()?))
+}
+
+/// The player or reader page behind the login page of a "TVFS Users Only" link; only a logged-in user gets it.
+pub fn viewer_url(link: &Url) -> Option<Url> {
+    let (id, index) = tool_target(link)?;
+    link.join(&format!("/api/protected/{id}/view/{index}")).ok()
 }
 
 /// The file URL a page names must itself be a TVFS file (https, TVFS host, `/files/` or `/api/protected/`):
@@ -407,6 +441,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn users_only_tool_links_lead_to_their_viewer() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let view = viewer_url(&u("https://tvfs.example/files/protected/tools/ab12_3_view.html")).unwrap();
+        assert_eq!(view.as_str(), "https://tvfs.example/api/protected/ab12/view/3");
+        assert!(viewer_url(&u("https://tvfs.example/files/protected/pages/ab12.html")).is_none());
+        assert!(viewer_url(&u("https://tvfs.example/files/protected/tools/x%2F..%2F_3_view.html")).is_none());
+        assert!(viewer_url(&u("https://tvfs.example/files/players/ab12_3_view.html")).is_none());
+        // the login page itself is no player and no reader
+        let gate = "<title>TVFS Users Only</title><script>const SHARE = \"ab12\", INDEX = 3;</script>";
+        assert!(parse_tool_page(gate, "https://tvfs.example/").is_none());
+    }
+
+    #[test]
     fn parses_a_video_player_page() {
         let html = r#"<title>clip &amp; more.mp4 — TVFS Video Player</title><script>window.TVFS_VIDEO = {"videoUrl":"https://tvfs-usercontent.tomasekvalla.cz/files/videos/clip_ab12cd.mp4","size":5,"meta":{}};</script>"#;
         let c = parse_video_page(html, "https://tvfs.tomasekvalla.cz/files/players/clip_1_video.html").unwrap();
@@ -435,7 +482,7 @@ mod tests {
     #[test]
     fn batch_pages_keep_only_tvfs_files() {
         let page = Url::parse("https://tvfs.tomasekvalla.cz/files/batch/b.html").unwrap();
-        let b = BatchPage { id: "b".into(), page_link: "file:///x".into(), page_styled: String::new(), subtitle: String::new(),
+        let b = BatchPage { id: "b".into(), name: String::new(), page_link: "file:///x".into(), page_styled: String::new(), subtitle: String::new(),
             expire_note: String::new(), sizes: vec!["1 MB".into(), "2 MB".into()], files: vec![
                 BatchFile { url: "https://tvfs-usercontent.tomasekvalla.cz/files/pictures/a.png".into(), name: "a".into(), styled: String::new() },
                 BatchFile { url: "file:///etc/passwd".into(), name: "b".into(), styled: String::new() },
@@ -485,6 +532,7 @@ var TRACK_BPM = 120;
     const files = [{"url":"https://tvfs.tomasekvalla.cz/files/pictures/a.png","name":"a.png","styled":"[🖼️ a.png](https://tvfs.tomasekvalla.cz/files/pictures/a.png)"},{"url":"https://tvfs.tomasekvalla.cz/files/download/b.mkv","name":"b <1>.mkv","styled":"[x](y)"}];
     const pageLink = "https://tvfs.tomasekvalla.cz/files/batch/batch_1_ab.html";
     const pageStyled = "[2 Files (3.5 MB) - TomasekValla Filestream System](https://tvfs.tomasekvalla.cz/files/batch/batch_1_ab.html)";
+    const batchName = "Summer \u003c3";
     const batchId = "batch_1_ab";
     </script></body></html>"#;
 
@@ -543,6 +591,8 @@ var TRACK_BPM = 120;
     fn batch_page() {
         let b = parse_batch_page(BATCH_PAGE).unwrap();
         assert_eq!(b.id, "batch_1_ab");
+        assert_eq!(b.name, "Summer <3");
+        assert_eq!(parse_batch_page(&BATCH_PAGE.replace("const batchName", "const other")).unwrap().name, "", "pages from before batch names");
         assert_eq!(b.files.len(), 2);
         assert_eq!(b.files[1].name, "b <1>.mkv");
         assert_eq!(b.subtitle, "2 files • 3.5 MB");

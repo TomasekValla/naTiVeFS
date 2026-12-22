@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nativefs_audio::decode::{Decoder, SourceFormat};
+use nativefs_audio::decode::{Decoder, Song, SourceFormat};
 use nativefs_audio::engine::{Event, OutputSettings, OutputStatus, PauseBehavior, Player};
 use nativefs_audio::output::{DeviceInfo, Fidelity, ShareMode};
 use nativefs_audio::remote::{Fetched, FetchFn, RemoteHandle, RemoteSource};
@@ -102,6 +102,14 @@ struct Loaded {
     bpm: Option<f64>,
     lufs: Option<f64>,
     bytes: Option<u64>,
+    song: Song,
+    cover: Option<crate::cover::Cover>,
+}
+
+fn song_of(dec: &mut Decoder) -> (Song, Option<crate::cover::Cover>) {
+    let mut song = dec.song();
+    let cover = song.cover.take().and_then(|data| crate::cover::decode(&data));
+    (song, cover)
 }
 
 struct State {
@@ -195,6 +203,7 @@ fn open_source(shared: &Arc<Shared>, source: Source) {
         let cfg = shared.config.lock().unwrap();
         w.set_looping(cfg.audio_loop);
         w.set_vis_on(cfg.audio_visualizer);
+        w.set_spin_cover(cfg.audio_spin_cover);
         w.set_bit_perfect_mode(cfg.audio_bit_perfect);
         w.set_norm_on(cfg.audio_normalize);
         w.set_exclusive(cfg.audio_exclusive);
@@ -373,14 +382,16 @@ fn load(state: &Rc<RefCell<State>>) {
             let result: Result<Loaded, String> = (|| match source {
                 Ok(path) => {
                     let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
-                    let dec = Decoder::open_path(&path).map_err(|e| e.to_string())?;
-                    Ok(Loaded { player: Player::new(dec, settings, events), remote: None, bpm: None, lufs: None, bytes })
+                    let mut dec = Decoder::open_path(&path).map_err(|e| e.to_string())?;
+                    let (song, cover) = song_of(&mut dec);
+                    Ok(Loaded { player: Player::new(dec, settings, events), remote: None, bpm: None, lufs: None, bytes, song, cover })
                 }
                 Err(c) => {
                     // the player page carries the server's BPM and loudness
                     let (mut bpm, mut lufs) = (None, None);
+                    let page = url::Url::parse(&c.page).ok().and_then(|p| content::viewer_url(&p)).map_or_else(|| c.page.clone(), |u| u.to_string());
                     if c.page != c.url && c.page.to_ascii_lowercase().ends_with(".html") {
-                        if let Ok(html) = shared.rt.block_on(shared.client.fetch_bytes(&c.page, 8 * 1024 * 1024)) {
+                        if let Ok(html) = shared.rt.block_on(shared.client.fetch_bytes(&page, 8 * 1024 * 1024)) {
                             if let Some(d) = content::parse_audio_data(&String::from_utf8_lossy(&html)) {
                                 (bpm, lufs) = (d.bpm, d.lufs);
                             }
@@ -394,8 +405,9 @@ fn load(state: &Rc<RefCell<State>>) {
                     let (src, handle) = RemoteSource::open(fetch)?;
                     let bytes = Some(src_len(&handle));
                     let ext = std::path::Path::new(&c.name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-                    let dec = Decoder::open(Box::new(src), ext.as_deref()).map_err(|e| e.to_string())?;
-                    Ok(Loaded { player: Player::new(dec, settings, events), remote: Some(handle), bpm, lufs, bytes })
+                    let mut dec = Decoder::open(Box::new(src), ext.as_deref()).map_err(|e| e.to_string())?;
+                    let (song, cover) = song_of(&mut dec);
+                    Ok(Loaded { player: Player::new(dec, settings, events), remote: Some(handle), bpm, lufs, bytes, song, cover })
                 }
             })();
             let _ = weak.upgrade_in_event_loop(move |w| {
@@ -472,6 +484,20 @@ fn loaded(state: &Rc<RefCell<State>>, result: Result<Loaded, String>) {
     let kbps = l.bytes.filter(|_| total > 0.0).map(|b| (b as f64 * 8.0 / total / 1000.0).round() as u64);
     w.set_meta(meta_summary(&info, kbps, l.bpm).into());
     w.set_track_font(font_for_bpm(l.bpm).into());
+    // the file name has its own line once the tags say something else
+    if l.song != Song::default() {
+        if let Some(t) = &l.song.title {
+            w.set_track_title(t.into());
+        }
+        w.set_track_artist(l.song.artist.as_deref().unwrap_or_default().into());
+        w.set_track_album(l.song.album.as_deref().unwrap_or_default().into());
+        w.set_show_file_name(true);
+    }
+    if let Some(c) = l.cover {
+        w.set_cover_disc(slint::Image::from_rgba8(c.disc));
+        w.set_cover_square(slint::Image::from_rgba8(c.square));
+        w.set_has_cover(true);
+    }
     if l.bpm.is_some() {
         let volume = state.borrow().rack.volume();
         state.borrow_mut().rack = crate::audio_rack::Rack::new(l.bpm, volume);
@@ -660,7 +686,8 @@ fn tick(state: &Rc<RefCell<State>>) {
     let now = Instant::now();
     if playing {
         let dt = now.duration_since(sb.last_frame).as_secs_f64().min(0.05);
-        sb.disc = (sb.disc + dt * 60.0) % 360.0;
+        // a cover turns once in 7 s, like in the web player
+        sb.disc = (sb.disc + dt * if w.get_has_cover() { 360.0 / 7.0 } else { 60.0 }) % 360.0;
         w.set_disc_angle(sb.disc as f32);
     }
     sb.last_frame = now;
@@ -1553,6 +1580,11 @@ fn wire(w: &AudioWindow, state: &Rc<RefCell<State>>) {
         s.borrow().window.set_vis_on(on);
         save_config(s, |c| c.audio_visualizer = on);
         visualize(s);
+    });
+    on!(on_toggle_spin, |s| {
+        let on = !s.borrow().window.get_spin_cover();
+        s.borrow().window.set_spin_cover(on);
+        save_config(s, |c| c.audio_spin_cover = on);
     });
     on!(on_toggle_norm, |s| {
         let on = !s.borrow().window.get_norm_on();

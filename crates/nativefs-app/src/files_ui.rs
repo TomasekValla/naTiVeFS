@@ -311,7 +311,9 @@ pub fn open_batch(shared: &Arc<Shared>, b: BatchPage) {
         .collect();
     let links = b.files.iter().map(|f| (f.url.clone(), f.styled.clone())).collect();
     let _ = base;
-    open_list(shared, "TomasekValla", " Shared Files", &b.subtitle, &b.expire_note, files, contents, links, (b.page_link.clone(), b.page_styled.clone()), Some(b.id.clone()));
+    let named = tvfs_core::fmt::truncate_filename(&b.name, 40);
+    let (heading_a, heading_b) = if b.name.is_empty() { ("TomasekValla", " Shared Files") } else { (named.as_str(), "") };
+    open_list(shared, heading_a, heading_b, &b.subtitle, &b.expire_note, files, contents, links, (b.page_link.clone(), b.page_styled.clone()), Some(b.id.clone()));
 }
 
 pub fn open_share(shared: &Arc<Shared>, meta: ShareMeta, page: String) {

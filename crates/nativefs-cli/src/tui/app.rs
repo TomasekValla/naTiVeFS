@@ -113,6 +113,8 @@ pub struct Options {
     pub users_only: bool,
     /// Keep the GPS location of photos and videos (the row only exists when such files are selected).
     pub keep_location: bool,
+    /// Name of the batch, typed on its row (which only exists for several public files).
+    pub name: String,
     pub row: usize,
     pub files: Vec<tvfs_core::upload::UploadFile>,
     /// The screen "Back" returns to.
@@ -129,10 +131,13 @@ impl Options {
     }
 
     /// The rows top to bottom: the files that take a choice of their own (audio: audio or voice note, text: written
-    /// with AI), expiry, who can open, (photos / videos) location, file names.
+    /// with AI), expiry, who can open, (several public files) batch name, (photos / videos) location, file names.
     pub fn kinds(&self) -> Vec<OptKind> {
         let mut v: Vec<OptKind> = (0..self.files.len()).filter(|i| self.file_choices(*i).is_some()).map(OptKind::File).collect();
         v.extend([OptKind::Expiry, OptKind::Access]);
+        if self.files.len() > 1 && !self.users_only {
+            v.push(OptKind::BatchName);
+        }
         if self.has_media() {
             v.push(OptKind::Location);
         }
@@ -162,7 +167,7 @@ impl Options {
 
     pub fn choices(&self, k: OptKind) -> &'static [&'static str] {
         match k {
-            OptKind::Expiry => &[],
+            OptKind::Expiry | OptKind::BatchName => &[],
             OptKind::Access => &["Anyone with the link", "TVFS users only"],
             OptKind::Location => &["Remove", "Keep"],
             OptKind::Names => &["Keep", "Anonymize"],
@@ -173,6 +178,7 @@ impl Options {
     pub fn index(&self, k: OptKind) -> usize {
         match k {
             OptKind::Expiry => self.expiry,
+            OptKind::BatchName => 0,
             OptKind::Access => usize::from(self.users_only),
             OptKind::Location => usize::from(self.keep_location),
             OptKind::Names => usize::from(self.anonymize),
@@ -194,6 +200,7 @@ impl Options {
         match k {
             OptKind::Expiry => self.expiry = v.min(expiry::LABELS.len() - 1),
             OptKind::Access => self.users_only = v == 1,
+            OptKind::BatchName => {}
             OptKind::Location => self.keep_location = v == 1,
             OptKind::Names => self.anonymize = v == 1,
             OptKind::File(i) => {
@@ -206,6 +213,16 @@ impl Options {
                 }
             }
         }
+    }
+
+    /// The batch name row has the focus: letters go into the name.
+    pub fn naming(&self) -> bool {
+        self.kinds().get(self.row) == Some(&OptKind::BatchName)
+    }
+
+    fn type_name(&mut self, s: &str) {
+        let room = tvfs_core::upload::BATCH_NAME_MAX.saturating_sub(self.name.chars().count());
+        self.name.extend(s.chars().take(room));
     }
 
     /// Left / Right step through the choices of the row.
@@ -231,6 +248,7 @@ pub enum OptKind {
     File(usize),
     Expiry,
     Access,
+    BatchName,
     Location,
     Names,
 }
@@ -345,7 +363,7 @@ impl App {
             marquee_start: Instant::now(),
             theme,
             truecolor,
-            opts: Options { expiry: expiry_idx, anonymize: false, users_only: cfg.tvfs_users_only, keep_location: false, row: 0, files: Vec::new(), from: Screen::Picker },
+            opts: Options { expiry: expiry_idx, anonymize: false, users_only: cfg.tvfs_users_only, keep_location: false, name: String::new(), row: 0, files: Vec::new(), from: Screen::Picker },
             cfg,
             cli,
             client,
@@ -591,6 +609,7 @@ impl App {
             }
             Screen::Picker => self.picker.filter.push_str(&clean),
             Screen::Download => self.dl_paste(&clean),
+            Screen::Options if self.opts.naming() => self.opts.type_name(&clean),
             _ => {}
         }
         self.dirty = true;
@@ -966,6 +985,7 @@ impl App {
         self.opts.files = files;
         self.opts.row = self.opts.expiry_row();
         self.opts.keep_location = false;
+        self.opts.name.clear();
         self.opts.from = Screen::Picker;
         self.opts.users_only = self.cfg.tvfs_users_only;
         self.screen = Screen::Options;
@@ -974,6 +994,10 @@ impl App {
     fn key_options(&mut self, k: KeyEvent) {
         let o = &mut self.opts;
         match k.code {
+            KeyCode::Backspace if o.naming() && !o.name.is_empty() => {
+                o.name.pop();
+            }
+            KeyCode::Char(c) if o.naming() && !k.modifiers.contains(KeyModifiers::CONTROL) => o.type_name(c.encode_utf8(&mut [0; 4])),
             KeyCode::Esc | KeyCode::Backspace => self.go_back(),
             KeyCode::Up => o.row = o.row.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => o.row = (o.row + 1).min(o.rows() - 1),
@@ -1021,6 +1045,7 @@ impl App {
             chunking: chunk_mode(&self.cfg),
             protected: self.opts.users_only,
             keep_location: self.opts.keep_location,
+            batch_name: self.opts.name.clone(),
         };
         let uploader = new_uploader(&self.client);
         let (tx, run2) = (self.tx.clone(), run.clone());

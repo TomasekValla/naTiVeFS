@@ -969,6 +969,15 @@ export component AudioWindow inherits Window {
     default-font-family: "Inter";
     in property <string> file-name;
     in property <string> track-title;
+    // from the tags of the file (empty = not there); the file name gets its own line next to them
+    in property <string> track-artist;
+    in property <string> track-album;
+    in property <bool> show-file-name;
+    // the cover from the file: drawn as a record, and as a plain square
+    in property <bool> has-cover;
+    in property <image> cover-disc;
+    in property <image> cover-square;
+    in property <bool> spin-cover: true;
     in property <string> track-font: "Quicksand";
     in property <string> meta;
     in property <string> elapsed: "0:00";
@@ -1022,6 +1031,7 @@ export component AudioWindow inherits Window {
     callback toggle-mute();
     callback toggle-loop();
     callback toggle-vis();
+    callback toggle-spin();
     callback download();
     // "Export with these settings (FLAC)"
     in property <string> export-label: "Export with these settings (FLAC)";
@@ -1291,7 +1301,36 @@ export component AudioWindow inherits Window {
                 padding-bottom: 24px;
                 spacing: 20px;
                 alignment: start;
-                HorizontalLayout {
+                if root.has-cover : HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: min(236px, card.width - 100px);
+                        height: self.width;
+                        // still: a square picture; spinning: a record that also pulses with the bass
+                        if !root.spin-cover : Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.cover-square;
+                        }
+                        if root.spin-cover : Rectangle {
+                            width: parent.width * root.disc-scale;
+                            height: self.width;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: self.width / 2;
+                            background: #0b0e14;
+                            drop-shadow-blur: 34px;
+                            drop-shadow-color: #8455ff59;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.cover-disc;
+                                transform-rotation: root.disc-angle;
+                            }
+                        }
+                    }
+                }
+                if !root.has-cover : HorizontalLayout {
                     alignment: center;
                     disc := Rectangle {
                         // fixed in the layout; only the inside pulses (the web uses a CSS transform)
@@ -1337,6 +1376,33 @@ export component AudioWindow inherits Window {
                     // the web scrolls long titles (marquee); a constant animation would keep the window
                     // redrawing, so long titles are shortened instead (same as the recent list)
                     overflow: elide;
+                }
+                if root.show-file-name : VerticalLayout {
+                    spacing: 3px;
+                    if root.track-artist != "" : Text {
+                        text: root.track-artist;
+                        font-size: 14.72px;
+                        font-weight: 600;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.track-album != "" : Text {
+                        text: root.track-album;
+                        font-size: 12.8px;
+                        color: #9aa6bd;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.file-name;
+                        font-family: "JetBrains Mono";
+                        font-size: 10.56px;
+                        color: #9aa6bd;
+                        opacity: 0.8;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
                 }
                 if root.local : HorizontalLayout { alignment: center; LocalBadge { } }
                 VerticalLayout {
@@ -1523,6 +1589,16 @@ export component AudioWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.has-cover : RoundBtn {
+                x: parent.width - self.width - 16px;
+                y: 16px;
+                size: 30px;
+                icon-size: 14px;
+                icon: @image-url("../../../assets/img/audio/disc.svg");
+                off: !root.spin-cover;
+                tip: root.spin-cover ? "Spinning disc: on" : "Spinning disc: off";
+                clicked => { root.toggle-spin(); }
             }
         }
 

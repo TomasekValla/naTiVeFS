@@ -59,6 +59,18 @@ pub struct UploadRequest {
     pub protected: bool,
     /// Keep the GPS location in photos and videos (the server removes it by default; "Location: Keep" on the web).
     pub keep_location: bool,
+    /// Name of the batch (several public files; empty = none).
+    pub batch_name: String,
+}
+
+/// Longest batch name the server keeps.
+pub const BATCH_NAME_MAX: usize = 100;
+
+/// A batch name as it is sent: one line, trimmed, bounded. `None` when nothing is left.
+pub fn clean_batch_name(raw: &str) -> Option<String> {
+    let s: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let s: String = s.trim().chars().take(BATCH_NAME_MAX).collect();
+    (!s.is_empty()).then_some(s)
 }
 
 /// Progress notifications (besides the polled `Run::snapshot`).
@@ -1182,7 +1194,7 @@ impl Uploader {
         }
         let multi = n > 1;
         let batch_id = if multi {
-            match self.client.batch_init(req.expiration_minutes).await {
+            match self.client.batch_init(req.expiration_minutes, clean_batch_name(&req.batch_name).as_deref()).await {
                 Ok(id) => Some(id),
                 Err(e) => return Outcome::Failed(init_error_batch(e)),
             }

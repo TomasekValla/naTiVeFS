@@ -53,8 +53,8 @@ TVFS keeps your files exactly as you uploaded them. naTiVeFS does the same on yo
 
 ## What it does
 
-- **Uploads the way the web does, plus more** — parallel chunks, resume after a dropped connection, two files at once, folders, batches, right-click **Upload to TVFS** in your file manager
-- **Audio player with a bit-perfect mode** — the full TVFS effect rack and EQ, loudness normalization, exclusive output on Windows and Linux, or every effect off and the file's exact samples on your DAC
+- **Uploads the way the web does, plus more** — parallel chunks, resume after a dropped connection, two files at once, folders, named batches, right-click **Upload to TVFS** in your file manager
+- **Audio player with a bit-perfect mode** — the full TVFS effect rack and EQ, loudness normalization, exclusive output on Windows and Linux, or every effect off and the file's exact samples on your DAC; the cover spins like a record
 - **Video player** — libmpv with hardware decoding, VLC-style keys, subtitles and audio tracks, speed from 0.1× to 8×, statistics overlay
 - **Readers and viewers** — Markdown and text in 20 fonts with Find and Copy all, images with animated GIF and WebP, each in its own window
 - **Works on local files too** — open anything from your disk in the same tools, nothing is uploaded

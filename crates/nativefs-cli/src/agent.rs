@@ -96,6 +96,9 @@ async fn run_async(a: AgentArgs) -> i32 {
     if protected && files.len() > PROTECTED_MAX_FILES {
         return fail(a.json, EXIT_USAGE, "invalid_files", &protected_limit_message(files.len()));
     }
+    if !a.name.is_empty() && (protected || files.len() < 2) {
+        return fail(a.json, EXIT_USAGE, "invalid_files", "--name is for a batch: two or more files behind a public link.");
+    }
     if a.voice_note {
         if protected {
             return fail(a.json, EXIT_USAGE, "invalid_files", "--voice-note is for public uploads only, but this upload is a TVFS Users Only share (add --public to override the setting).");
@@ -120,7 +123,7 @@ async fn run_async(a: AgentArgs) -> i32 {
     };
 
     let total: u64 = files.iter().map(|f| f.size).sum();
-    let binding = confirm::binding(&files, a.expire_min, protected, a.anonymize, a.keep_location, &user);
+    let binding = confirm::binding(&files, a.expire_min, protected, a.anonymize, a.keep_location, &a.name, &user);
     let dir = match Config::data_dir() {
         Ok(d) => d,
         Err(e) => return fail(a.json, EXIT_FAILED, "error", &e.to_string()),
@@ -161,6 +164,7 @@ fn step_one(a: &AgentArgs, files: &[tvfs_core::upload::UploadFile], skipped: &[S
                 "expires_in": expiry_label,
                 "users_only": protected,
                 "keep_location": a.keep_location,
+                "batch_name": (!a.name.is_empty()).then_some(&a.name),
                 "anonymize": a.anonymize,
                 "files": list,
                 "skipped": skipped_json(skipped),
@@ -179,6 +183,9 @@ fn step_one(a: &AgentArgs, files: &[tvfs_core::upload::UploadFile], skipped: &[S
         if files.len() > 20 {
             println!("Total: {} files, {}.", files.len(), size);
         }
+        if !a.name.is_empty() {
+            println!("Batch name: {}", a.name);
+        }
         if a.anonymize {
             println!("File names will be replaced by random names (extensions kept).");
         }
@@ -194,7 +201,7 @@ async fn upload(a: &AgentArgs, files: Vec<tvfs_core::upload::UploadFile>, skippe
     let total: u64 = names.iter().map(|n| n.1).sum();
     let uploader = new_uploader(&client);
     let run = Run::new(names.clone(), Control::default());
-    let req = UploadRequest { files, expiration_minutes: a.expire_min, remove_timestamp: tier2, chunking: chunk_mode(cfg), protected, keep_location: a.keep_location };
+    let req = UploadRequest { files, expiration_minutes: a.expire_min, remove_timestamp: tier2, chunking: chunk_mode(cfg), protected, keep_location: a.keep_location, batch_name: a.name.clone() };
 
     // a progress line on stderr every few seconds keeps long uploads from looking stuck
     let ticker = {

@@ -245,7 +245,7 @@ fn uploader(base: &str, resume: Arc<ResumeStore>) -> Uploader {
 }
 
 fn request(files: Vec<UploadFile>, chunking: ChunkMode) -> UploadRequest {
-    UploadRequest { files, expiration_minutes: 5, remove_timestamp: false, chunking, protected: false, keep_location: false }
+    UploadRequest { files, expiration_minutes: 5, remove_timestamp: false, chunking, protected: false, keep_location: false, batch_name: String::new() }
 }
 
 fn no_events() -> Arc<dyn Fn(Event) + Send + Sync> {
@@ -825,4 +825,12 @@ async fn a_cancelled_all_or_nothing_batch_deletes_what_it_uploaded() {
     assert_eq!(deleted, 1);
     assert!(state.deleted.lock().unwrap().iter().any(|d| d == "file:f_small"), "{:?}", state.deleted.lock().unwrap());
     assert_eq!(state.batch_completed.load(Ordering::SeqCst), 0, "no batch link");
+}
+
+#[test]
+fn batch_names_are_cleaned() {
+    use super::{clean_batch_name, BATCH_NAME_MAX};
+    assert_eq!(clean_batch_name("  My\n trip \t").as_deref(), Some("My  trip"));
+    assert_eq!(clean_batch_name(" \u{0} "), None);
+    assert_eq!(clean_batch_name(&"\u{17e}".repeat(300)).unwrap().chars().count(), BATCH_NAME_MAX);
 }
