@@ -1,5 +1,5 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "importance": "recommended",
-  "summary": "It opens links to files shared as TVFS Users Only again, names batches, and the audio player shows covers."
+  "summary": "Fixes broken letters with lines through them in changing texts such as latency, speeds and progress."
 }
