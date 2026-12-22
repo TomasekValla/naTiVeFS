@@ -1,5 +1,5 @@
 {
-  "version": "1.4.2",
-  "importance": "optional",
-  "summary": "It adds this new-version notice and the update command."
+  "version": "1.4.3",
+  "importance": "recommended",
+  "summary": "It fixes MP3 files with cover art that were refused as an unsupported codec, and shows the player and Discord links of uploaded videos."
 }
