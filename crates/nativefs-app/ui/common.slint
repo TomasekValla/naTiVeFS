@@ -185,6 +185,8 @@ export global Anim {
 
 export global Palette {
     in-out property <bool> light: false;
+    // the Christmas theme (24 to 26 December, `christmas.rs`): red and violet; errors turn orange so they stand out
+    in-out property <bool> christmas: false;
     out property <color> bg: light ? #eef6f5 : #03070a;
     out property <color> glass: light ? #f5f8fc6b : #1c202a61;
     out property <color> border: light ? #1414281f : #ffffff24;
@@ -192,17 +194,19 @@ export global Palette {
     out property <color> dim: light ? #525870 : #9aa6bd;
     out property <color> accent: light ? #7c4dff : #b083ff;
     // `--accent-secondary`: text/borders. Status dots keep the dark value in both themes (fixed in the web CSS).
-    out property <color> good: light ? #00a886 : #2fffc4;
+    out property <color> good: christmas ? (light ? #c4183a : #ff8096) : light ? #00a886 : #2fffc4;
+    // the same accent for fills, frames and links that are teal in both themes
+    out property <color> tint: christmas ? (light ? #c4183a : #ff5670) : #2fffc4;
     out property <color> dot-good: #2fffc4;
     out property <color> warn: #ffd866;
-    out property <color> bad: light ? #e0524a : #ff6b6b;
+    out property <color> bad: christmas ? (light ? #b85a00 : #ffa14a) : light ? #e0524a : #ff6b6b;
     // text on the teal→violet gradient is white in both themes
     out property <color> on-brand: #ffffff;
     out property <color> shadow: light ? #7c4dff38 : #000000b3;
     out property <color> shadow-soft: light ? #7c4dff24 : #00000066;
     out property <color> scrim: light ? #12121a66 : #000000a6;
     out property <color> dialog: light ? #f6f8fc : #14111f;
-    out property <brush> brand: @linear-gradient(135deg, #00e6bd 0%, #8455ff 100%);
+    out property <brush> brand: @linear-gradient(135deg, christmas ? #e3203f : #00e6bd 0%, #8455ff 100%);
 }
 
 // Look & feel switches and the animated backdrop, driven from Rust.
@@ -222,6 +226,78 @@ export global Look {
     out property <length> card-radius: 32px;
     // Settings > Appearance > Layout: Compact (the web's `body.compact`: less space around and between the cards)
     in-out property <bool> compact;
+
+    // The snow of the Christmas theme, main window only (`christmas.rs`)
+    in property <bool> snow: false;
+    // falling flakes in window coordinates: behind the cards and in front of them, two brightness steps each
+    in property <string> flakes-far;
+    in property <string> flakes-far-bright;
+    in property <string> flakes-near;
+    in property <string> flakes-near-bright;
+    // counted up: read the places of the edges again / draw the changed piles again
+    in property <int> snow-round;
+    in property <int> snow-paint;
+    callback snow-id() -> int;
+    pure callback snow-edge(int, length, length, length, length, bool, int) -> color;
+    pure callback snow-pile(int, length, length, bool, int) -> image;
+}
+
+// Snow on the top edge of an element `w` wide with the corner `radius`. Takes no clicks. It tells Rust where the edge
+// is, so falling flakes can land on it. `place` keeps the pile when the element is built again (0 = it gets a number
+// itself). Set x and y where it is used: without them it would count in the parent's layout size.
+export component SnowPile inherits Rectangle {
+    in property <length> w;
+    in property <length> radius;
+    in property <bool> big;
+    in property <int> place;
+    property <int> own;
+    property <int> id: root.place > 0 ? root.place : root.own;
+    init => { if (root.place == 0) { root.own = Look.snow-id(); } }
+    width: root.w;
+    height: 1px;
+    if Look.snow : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.w;
+        height: 1px;
+        background: Look.snow-edge(root.id, root.absolute-position.x, root.absolute-position.y, root.w, root.radius, root.big, Look.snow-round);
+    }
+    if Look.snow : Image {
+        x: 0px;
+        y: -26px;
+        width: root.w;
+        height: 32px + ceil(min(root.radius, root.w / 2) * 0.7 / 1px) * 1px;
+        image-fit: fill;
+        source: Look.snow-pile(root.id, root.w, root.radius, root.big, Look.snow-paint);
+    }
+}
+
+// Falling flakes: one layer over the whole window.
+export component Flakes inherits Rectangle {
+    in property <string> circles;
+    in property <float> alpha;
+    // white needs a darker rim to be seen on light cards
+    if Palette.light : Path {
+        x: 0px;
+        y: 0px;
+        width: Look.win-w;
+        height: Look.win-h;
+        viewbox-width: Look.win-w / 1px;
+        viewbox-height: Look.win-h / 1px;
+        commands: root.circles;
+        stroke: #a99be0.with-alpha(root.alpha);
+        stroke-width: 1.4px;
+    }
+    Path {
+        x: 0px;
+        y: 0px;
+        width: Look.win-w;
+        height: Look.win-h;
+        viewbox-width: Look.win-w / 1px;
+        viewbox-height: Look.win-h / 1px;
+        commands: root.circles;
+        fill: white.with-alpha(root.alpha);
+    }
 }
 
 // Top-level glass card. With glass on it shows the (saturated) page backdrop
@@ -292,6 +368,7 @@ export component GlassCard inherits Rectangle {
         border-width: 1px;
         border-color: Palette.border;
     }
+    SnowPile { x: 0px; y: 0px; w: root.width; radius: root.border-radius; big: true; }
 }
 
 // Small square icon box, vertically centred inside layouts.
@@ -319,6 +396,7 @@ export component StatusChip inherits Rectangle {
     background: Palette.glass;
     border-width: 1px;
     border-color: Palette.border;
+    SnowPile { x: 0px; y: 0px; w: root.width; radius: root.border-radius; }
     VerticalLayout {
         padding-top: Look.compact ? 10px : 14px;
         padding-bottom: Look.compact ? 10px : 14px;
@@ -402,7 +480,7 @@ export component Pill inherits Rectangle {
     border-radius: 12px;
     border-width: 1px;
     border-color: root.active ? Palette.good : (ta.has-hover ? Palette.accent : Palette.border);
-    background: root.active ? #2fffc41f : #ffffff0a;
+    background: root.active ? Palette.tint.with-alpha(31 / 255) : #ffffff0a;
     animate border-color, background { duration: Anim.fast; }
     t := Text {
         x: 15px;
@@ -481,11 +559,12 @@ export component ActionBtn inherits Rectangle {
     in property <string> label;
     in property <bool> active: true;
     callback clicked();
+    property <color> glow: Palette.christmas ? #e3203f : #00d9b5;
     height: 55px;
     border-radius: 16px;
     background: root.active ? Palette.brand : Palette.border;
     opacity: root.active ? (ata.pressed ? 0.88 : 1.0) : 0.5;
-    drop-shadow-color: root.active ? (ata.has-hover ? #00d9b580 : #00d9b559) : #00000000;
+    drop-shadow-color: root.active ? root.glow.with-alpha(ata.has-hover ? 128 / 255 : 89 / 255) : #00000000;
     drop-shadow-blur: ata.has-hover && root.active ? 26px : 20px;
     animate opacity, drop-shadow-color, drop-shadow-blur { duration: Anim.fast; }
     drop-shadow-offset-y: 10px;
@@ -575,6 +654,7 @@ export component SettingCard inherits Rectangle {
     background: #ffffff08;
     border-width: 1px;
     border-color: Palette.border;
+    SnowPile { x: 0px; y: 0px; w: root.width; radius: root.border-radius; }
 }
 
 export component Explain inherits Text {
@@ -608,7 +688,7 @@ export component ClampExplain inherits VerticalLayout {
         Text {
             text: root.expanded ? "Read less" : "Read more";
             font-size: 10.56px;
-            color: #2fffc4;
+            color: Palette.tint;
             TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.expanded = !root.expanded; } }
         }
     }
@@ -640,6 +720,7 @@ export component InfoCard inherits Rectangle {
         }
     }
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    SnowPile { x: 0px; y: 0px; w: root.width; radius: root.border-radius; }
 }
 
 // A thin multiplication-x close mark (the web uses the OS symbol font; Inter has no U+2715).
@@ -682,6 +763,7 @@ export component EmojiBtn inherits Rectangle {
 // (this device), OTHER DEVICE, TVFS Users Only share.
 export component RecentRow inherits Rectangle {
     in property <RecentItem> item;
+    in property <int> index;
     // copy feedback: 0 = link copied, 1 = styled copied, -1 = none
     in property <int> copied-kind: -1;
     callback copy();
@@ -703,6 +785,7 @@ export component RecentRow inherits Rectangle {
     border-width: 1px;
     border-color: Palette.border;
     opacity: root.item.expired ? 0.55 : (root.unfinished ? 0.85 : 1.0);
+    SnowPile { x: 0px; y: 0px; w: root.width; radius: root.border-radius; place: 1000 + root.index; }
     // the thumbnail + name area opens the reader / player page when there is one, else the file
     // (NOT FINISHED: puts the file back into the queue)
     TouchArea {
@@ -1367,7 +1450,7 @@ export component QueueFileRow inherits Rectangle {
                 border-color: Palette.border;
                 background: root.editing ? @linear-gradient(135deg, #0a8a78d9 0%, #7c4dffd9 100%) : (self.lit ? @linear-gradient(135deg, #0a8a78b3 0%, #7c4dffb3 100%) : transparent);
                 opacity: root.entry.anon ? 0.3 : 1.0;
-                drop-shadow-color: root.editing ? #2fffc433 : transparent;
+                drop-shadow-color: root.editing ? Palette.tint.with-alpha(51 / 255) : transparent;
                 drop-shadow-blur: root.editing ? 2px : 0px;
                 rn := EmojiBtn {
                     width: parent.width;
@@ -1431,7 +1514,7 @@ export component CopyPill inherits Rectangle {
     height: 36px;
     width: pl.preferred-width;
     border-radius: 20px;
-    background: ta.has-hover && root.enabled ? #2fffc440 : #2fffc426;
+    background: ta.has-hover && root.enabled ? Palette.tint.with-alpha(64 / 255) : Palette.tint.with-alpha(38 / 255);
     border-width: 1px;
     border-color: ta.has-hover && root.enabled ? Palette.good : transparent;
     animate background, border-color { duration: Anim.fast; }

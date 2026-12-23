@@ -131,3 +131,11 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   Slint 1.19.0 drew a centered or right-aligned line that starts at a half pixel without aligning it to the pixel grid,
   so parts of a letter were read one pixel off (slint-ui/slint#15000). Reproduced with changing speed texts at 100 %
   zoom on Windows; the same texts are drawn cleanly with Slint 1.19.1, so do not go back below it.
+
+## Christmas theme (1.5.2)
+- Same as the TVFS web client: from 24 December 00:00 to 26 December 23:59 (local device time) the main window switches
+  to red and violet (painted with source-over so red and violet do not blend into magenta, pink-tinted in light mode)
+  with orange errors so they stand out, and no off switch.
+- Snow falls in three depths (behind the cards, landing on the big cards, and in front landing on the elements inside
+  them) and settles as a cached texture per element edge. It runs on the animated background's tick, so its frame rate
+  setting applies, "Background motion: Off" keeps the snow still on the cards, and a hidden window costs nothing.

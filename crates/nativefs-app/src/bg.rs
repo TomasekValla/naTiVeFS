@@ -20,10 +20,16 @@ struct OrbDef {
     rgb: [f32; 3],
     base_r: f32,
     base_opacity: f32,
+    /// Start position in window fractions (random when not given).
+    at: Option<(f32, f32)>,
 }
 
 const fn o(r: f32, g: f32, b: f32, base_r: f32, base_opacity: f32) -> OrbDef {
-    OrbDef { rgb: [r, g, b], base_r, base_opacity }
+    OrbDef { rgb: [r, g, b], base_r, base_opacity, at: None }
+}
+
+const fn at(x: f32, y: f32, def: OrbDef) -> OrbDef {
+    OrbDef { at: Some((x, y)), ..def }
 }
 
 // Large background orbs (radius is a fraction of the window diagonal).
@@ -51,6 +57,28 @@ const LIGHT_BG: [OrbDef; 4] = [
     o(0.49, 0.82, 1.00, 0.60, 0.45),
     o(0.90, 0.70, 1.00, 0.55, 0.40),
 ];
+// The Christmas theme: red and violet, each colour on its own side of the window. Painted over each other, not added up
+// (red light plus violet light would be pink).
+const XMAS_BG: [OrbDef; 4] = [
+    at(0.00, 0.10, o(0.62, 0.02, 0.07, 0.62, 0.80)),
+    at(1.00, 0.75, o(0.27, 0.09, 0.70, 0.64, 0.80)),
+    at(0.45, 1.00, o(0.46, 0.01, 0.07, 0.50, 0.62)),
+    at(0.55, 0.05, o(0.17, 0.05, 0.46, 0.50, 0.66)),
+];
+const XMAS_MID: [OrbDef; 4] = [
+    at(0.12, 0.45, o(0.86, 0.06, 0.13, 0.32, 0.60)),
+    at(0.88, 0.30, o(0.45, 0.20, 0.98, 0.32, 0.56)),
+    at(0.62, 0.90, o(0.80, 0.04, 0.11, 0.24, 0.46)),
+    at(0.35, 0.60, o(0.36, 0.16, 0.86, 0.26, 0.46)),
+];
+const XMAS_LIGHT: [OrbDef; 4] = [
+    o(1.00, 0.62, 0.66, 0.70, 0.55),
+    o(0.76, 0.61, 1.00, 0.65, 0.50),
+    o(1.00, 0.72, 0.76, 0.60, 0.45),
+    o(0.86, 0.70, 1.00, 0.55, 0.40),
+];
+const XMAS_DARK_BASE: [f32; 3] = [0x06 as f32 / 255.0, 0x01 as f32 / 255.0, 0x04 as f32 / 255.0];
+const XMAS_LIGHT_BASE: [f32; 3] = [0xfb as f32 / 255.0, 0xee as f32 / 255.0, 0xf2 as f32 / 255.0];
 const DARK_BASE: [f32; 3] = [0x01 as f32 / 255.0, 0x06 as f32 / 255.0, 0x05 as f32 / 255.0];
 const LIGHT_BASE: [f32; 3] = [0xe8 as f32 / 255.0, 0xf7 as f32 / 255.0, 0xf4 as f32 / 255.0];
 
@@ -58,6 +86,8 @@ const LIGHT_BASE: [f32; 3] = [0xe8 as f32 / 255.0, 0xf7 as f32 / 255.0, 0xf4 as 
 enum Blend {
     Screen,
     Multiply,
+    /// Plain alpha (source-over).
+    Over,
 }
 
 struct Orb {
@@ -80,22 +110,26 @@ struct Orb {
 }
 
 /// Tiny xorshift so the layout differs per run like the web's `Math.random()`.
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
     fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 >> 40) as f32 / (1u64 << 24) as f32
     }
-    fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub fn range(&mut self, a: f32, b: f32) -> f32 {
         a + self.next() * (b - a)
     }
 }
 
 pub struct Backdrop {
     light: bool,
+    christmas: bool,
     orbs: Vec<Orb>,
     /// Animation time in ms (the web's `t`).
     t: f64,
@@ -114,7 +148,7 @@ struct Placed {
 
 impl Backdrop {
     pub fn new(light: bool, seed: u64) -> Self {
-        let mut b = Self { light, orbs: Vec::new(), t: 0.0, rng: Rng(seed | 1) };
+        let mut b = Self { light, christmas: false, orbs: Vec::new(), t: 0.0, rng: Rng::new(seed) };
         b.init_orbs();
         b
     }
@@ -126,21 +160,34 @@ impl Backdrop {
         }
     }
 
+    pub fn set_christmas(&mut self, on: bool) {
+        if self.christmas != on {
+            self.christmas = on;
+            self.init_orbs();
+        }
+    }
+
     fn init_orbs(&mut self) {
         let mut orbs = Vec::new();
         let groups: [(&[OrbDef], f32, Blend); 3] = if self.light {
-            [(&LIGHT_BG, 0.8, Blend::Multiply), (&[], 1.3, Blend::Screen), (&[], 1.0, Blend::Multiply)]
+            [(if self.christmas { &XMAS_LIGHT } else { &LIGHT_BG }, 0.8, Blend::Multiply), (&[], 1.3, Blend::Screen), (&[], 1.0, Blend::Multiply)]
+        } else if self.christmas {
+            [(&XMAS_BG, 0.8, Blend::Over), (&XMAS_MID, 1.3, Blend::Over), (&DARK_SPOTS, 1.0, Blend::Multiply)]
         } else {
             [(&DARK_BG, 0.8, Blend::Screen), (&DARK_MID, 1.3, Blend::Screen), (&DARK_SPOTS, 1.0, Blend::Multiply)]
         };
         for (defs, speed, blend) in groups {
             for def in defs {
                 let r = &mut self.rng;
+                let (x, y) = match def.at {
+                    Some((x, y)) => (x + r.range(-0.08, 0.08), y + r.range(-0.08, 0.08)),
+                    None => (r.range(0.05, 0.95), r.range(0.05, 0.95)),
+                };
                 orbs.push(Orb {
                     def: *def,
                     blend,
-                    x: r.range(0.05, 0.95),
-                    y: r.range(0.05, 0.95),
+                    x,
+                    y,
                     drift_amp_x: r.range(0.08, 0.20),
                     drift_amp_y: r.range(0.08, 0.20),
                     drift_speed_x: r.range(0.00010, 0.00030) * speed,
@@ -192,7 +239,12 @@ impl Backdrop {
         let sx = w / tw as f32;
         let sy = h / th as f32;
         let orbs = self.placed(w, h);
-        let base = if self.light { LIGHT_BASE } else { DARK_BASE };
+        let base = match (self.light, self.christmas) {
+            (true, true) => XMAS_LIGHT_BASE,
+            (true, false) => LIGHT_BASE,
+            (false, true) => XMAS_DARK_BASE,
+            (false, false) => DARK_BASE,
+        };
 
         let mut plain = SharedPixelBuffer::<Rgb8Pixel>::new(tw, th);
         let mut glass = SharedPixelBuffer::<Rgb8Pixel>::new(tw, th);
@@ -243,6 +295,18 @@ impl Backdrop {
                         }
                         for (c, a) in bb.iter_mut().zip(&alpha) {
                             *c *= 1.0 - (1.0 - sb) * a;
+                        }
+                    }
+                    // dst + (src - dst) * a  (source-over, keeps red and violet from blending into pink)
+                    Blend::Over => {
+                        for (c, a) in rr.iter_mut().zip(&alpha) {
+                            *c += (sr - *c) * a;
+                        }
+                        for (c, a) in gg.iter_mut().zip(&alpha) {
+                            *c += (sg - *c) * a;
+                        }
+                        for (c, a) in bb.iter_mut().zip(&alpha) {
+                            *c += (sb - *c) * a;
                         }
                     }
                 }

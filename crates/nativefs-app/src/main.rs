@@ -13,6 +13,7 @@ mod audio_rack;
 mod audio_ui;
 mod autostart;
 mod check_ui;
+mod christmas;
 mod debug;
 mod desktop_entry;
 mod expiry_ui;
@@ -1641,7 +1642,8 @@ fn schedule_backdrop(weak: &Weak<MainWindow>, shared: &Arc<Shared>) {
             return;
         }
         let light = ui.global::<Palette>().get_light();
-        let stale = a.rendered.is_none_or(|(rw, rh, rl)| (rw - w).abs() >= 1.0 || (rh - h).abs() >= 1.0 || rl != light);
+        let stale = a.rendered.is_none_or(|(rw, rh, rl)| (rw - w).abs() >= 1.0 || (rh - h).abs() >= 1.0 || rl != light)
+            || christmas::is_on() != ui.global::<Palette>().get_christmas();
         let moving = a.motion != Motion::Off && shared.window_visible.load(Ordering::Relaxed);
         if !moving && !stale {
             return;
@@ -1690,6 +1692,12 @@ fn backdrop_tick(weak: &Weak<MainWindow>, shared: &Arc<Shared>) {
         let (w, h) = logical_size(&ui);
         let light = ui.global::<Palette>().get_light();
         a.backdrop.set_light(light);
+        christmas::apply(&ui);
+        let christmas = ui.global::<Palette>().get_christmas();
+        a.backdrop.set_christmas(christmas);
+        if christmas {
+            christmas::tick(&ui, dt.as_secs_f32().min(0.05), a.motion != Motion::Off, w, h);
+        }
         let (plain, glass) = a.backdrop.render(w, h);
         a.rendered = Some((w, h, light));
         let look = ui.global::<Look>();
@@ -1983,6 +1991,10 @@ fn start_countdown(ui: &MainWindow, shared: &Arc<Shared>) {
     let timer = slint::Timer::default();
     let (weak, shared) = (ui.as_weak(), shared.clone());
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+        // the Christmas theme starts and ends on time in a window that draws nothing else ("Background motion" Off)
+        if let Some(ui) = weak.upgrade().filter(|ui| christmas::is_on() != ui.global::<Palette>().get_christmas()) {
+            ui.window().request_redraw();
+        }
         if shared.window_visible.load(Ordering::Relaxed) && shared.logged_in.load(Ordering::Relaxed) {
             push_recent(&shared, &weak);
         }
@@ -2247,10 +2259,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         layout::set_arranging(true);
         ui.set_arranging(true);
     }
+    christmas::setup(&ui);
     layout::apply(&ui, ui.get_preferred_w());
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
     let weak = ui.as_weak();
     ui.global::<Palette>().set_light(config.light_theme);
+    christmas::apply(&ui);
     let look = ui.global::<Look>();
     look.set_glass(config.glass);
     look.set_compact(prefs::load().compact);

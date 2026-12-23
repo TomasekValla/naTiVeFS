@@ -1,6 +1,6 @@
 import { QueueMetrics } from "common.slint";
 import { DeviceItem } from "camera.slint";
-import { ServerRow, CardPlace, ArrangeAdd, EmptyCol, RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, BrowserRow, CheckStat, CheckStatPair, CheckStream, Palette, Look, GlassCard, Ico, StatusChip, ModeCell, Pill, Eyebrow, TextField, ActionBtn, SmallBtn, Seg, SettingCard, Explain, ClampExplain, InfoCard, XMark, EmojiBtn, RecentRow, IconBtn, SettingRow, LibRow, CheckLabel, CheckStatCell, CheckGrid, CheckStreamCard, ProbeBtn, DashedOutline, QueueFileRow, CopyPill, PillPair, LinkBox, BatchFileRow, MetricCol, StatsTile, NumBox, Anim } from "common.slint";
+import { ServerRow, CardPlace, ArrangeAdd, EmptyCol, RecentItem, QueueRow, FileProgressRow, BatchRow, MetricTile, PillState, ExpiryPill, LibInfo, BrowserRow, CheckStat, CheckStatPair, CheckStream, Palette, Look, GlassCard, Ico, StatusChip, ModeCell, Pill, Eyebrow, TextField, ActionBtn, SmallBtn, Seg, SettingCard, Explain, ClampExplain, InfoCard, XMark, EmojiBtn, RecentRow, IconBtn, SettingRow, LibRow, CheckLabel, CheckStatCell, CheckGrid, CheckStreamCard, ProbeBtn, DashedOutline, QueueFileRow, CopyPill, PillPair, LinkBox, BatchFileRow, MetricCol, StatsTile, NumBox, Anim, SnowPile, Flakes } from "common.slint";
 // re-exported for the Rust side (structs used in callbacks / models, globals set from Rust)
 export { ReaderWindow, ReaderBlock, ReaderRow, ReaderChunk } from "reader.slint";
 export { FileWindow, ListWindow, ListFile } from "files.slint";
@@ -125,8 +125,8 @@ component BrowserChoice inherits Rectangle {
     height: 30px;
     border-radius: 10px;
     border-width: 1px;
-    border-color: root.selected ? #2fffc4 : Palette.border;
-    background: root.selected ? #2fffc41a : (ta.has-hover ? #ffffff0d : transparent);
+    border-color: root.selected ? Palette.tint : Palette.border;
+    background: root.selected ? Palette.tint.with-alpha(26 / 255) : (ta.has-hover ? #ffffff0d : transparent);
     animate background, border-color { duration: Anim.fast; }
     HorizontalLayout {
         padding-left: 12px;
@@ -138,8 +138,8 @@ component BrowserChoice inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: 6px;
             border-width: 1.5px;
-            border-color: root.selected ? #2fffc4 : Palette.dim;
-            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: #2fffc4; opacity: root.selected ? 1 : 0; animate opacity { duration: Anim.fast; } }
+            border-color: root.selected ? Palette.tint : Palette.dim;
+            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Palette.tint; opacity: root.selected ? 1 : 0; animate opacity { duration: Anim.fast; } }
         }
         Text { text: root.name; font-size: 12.16px; font-weight: 600; color: root.selected ? Palette.text : Palette.dim; vertical-alignment: center; overflow: elide; }
     }
@@ -266,7 +266,7 @@ component Slot inherits Rectangle {
         height: parent.height + 12px;
         border-radius: Look.card-radius + 6px;
         border-width: 2px;
-        border-color: root.dragging ? #2fffc4 : #2fffc48c;
+        border-color: root.dragging ? Palette.tint : Palette.tint.with-alpha(140 / 255);
         // only while dragged (a shadow without blur would be a sharp copy of the frame)
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 16px;
@@ -1041,6 +1041,8 @@ export component MainWindow inherits Window {
         triggered => { root.pulse-set = false; root.pulse-chk = false; }
     }
     changed height => { Look.win-h = self.height; }
+    // the TVFS wordmark in the Christmas colours (transparent = the image as it is)
+    property <brush> wordmark: Palette.christmas ? @linear-gradient(135deg, #ff3b57 0%, #9a70ff 100%) : transparent;
 
     // ── page background ────────────────────────────────────────────────
     // The animated orbs (web screensaver canvas) once Rust has rendered a frame,
@@ -1051,6 +1053,8 @@ export component MainWindow inherits Window {
         source: Look.backdrop;
         image-fit: fill;
     }
+    if Look.snow : Flakes { circles: Look.flakes-far; alpha: 0.38; }
+    if Look.snow : Flakes { circles: Look.flakes-far-bright; alpha: 0.54; }
     if !Look.has-backdrop && !Palette.light : Rectangle {
         Rectangle { background: @linear-gradient(165deg, #04231d 0%, #03070a 42%, #14082e 72%, #1d0a40 100%); }
         Rectangle {
@@ -1096,6 +1100,10 @@ export component MainWindow inherits Window {
             height: self.r * 2;
             background: @radial-gradient(circle, #c19bff 0%, #c19bff00 70%);
         }
+    }
+
+    if !Look.has-backdrop && Palette.christmas : Rectangle {
+        background: Palette.light ? @linear-gradient(165deg, #fde3e8 0%, #efe4fb 100%) : @linear-gradient(135deg, #5a0812 0%, #1b0830 55%, #2a1070 100%);
     }
 
     // ── page content (keyboard scrolling: PgUp/PgDn, arrows, Home/End, Space) ─
@@ -1203,6 +1211,7 @@ export component MainWindow inherits Window {
                                 background: Palette.glass;
                                 border-width: 1px;
                                 border-color: Palette.border;
+                                SnowPile { x: 0px; y: 0px; w: parent.width; radius: 22px; place: 1; }
                                 HorizontalLayout {
                                     padding-left: Look.compact ? 18px : 24px;
                                     padding-right: Look.compact ? 18px : 24px;
@@ -1212,7 +1221,7 @@ export component MainWindow inherits Window {
                                         horizontal-stretch: 1;
                                         Rectangle {
                                             height: 34px;
-                                            Image { x: 0px; y: 0px; width: 268px; height: 34px; source: @image-url("../../../assets/img/logo-text.png"); }
+                                            Image { x: 0px; y: 0px; width: 268px; height: 34px; source: @image-url("../../../assets/img/logo-text.png"); colorize: root.wordmark; }
                                         }
                                         Text {
                                             text: "TOMASEKVALLA FILESTREAM SYSTEM";
@@ -1260,21 +1269,26 @@ export component MainWindow inherits Window {
                                 padding-bottom: Look.compact ? 8px : 14px;
                                 Rectangle {
                                     height: 76px;
-                                    border-radius: 16px;
-                                    background: Palette.glass;
-                                    border-width: 1px;
-                                    border-color: Palette.border;
-                                    clip: true;
-                                    VerticalLayout {
-                                        HorizontalLayout {
-                                            ModeCell { width: (root.inner-w - 2px) / 2; label: "Files"; icon: @image-url("../../../assets/img/emoji-doc.png"); active: root.mode == 0; sep-right: true; clicked => { root.mode = 0; } }
-                                            ModeCell { width: (root.inner-w - 2px) / 2; label: "Folders"; icon: @image-url("../../../assets/img/emoji-folder.png"); active: root.mode == 1; clicked => { root.mode = 1; } }
-                                        }
-                                        HorizontalLayout {
-                                            ModeCell { width: (root.inner-w - 2px) / 2; label: "Create"; icon: @image-url("../../../assets/img/emoji-camera.png"); active: root.mode == 2; sep-top: true; sep-right: true; clicked => { root.mode = 2; } }
-                                            ModeCell { width: (root.inner-w - 2px) / 2; label: "Text"; icon: @image-url("../../../assets/img/emoji-pencil.png"); active: root.mode == 3; sep-top: true; clicked => { root.mode = 3; } }
+                                    Rectangle {
+                                        height: 76px;
+                                        border-radius: 16px;
+                                        background: Palette.glass;
+                                        border-width: 1px;
+                                        border-color: Palette.border;
+                                        clip: true;
+                                        VerticalLayout {
+                                            HorizontalLayout {
+                                                ModeCell { width: (root.inner-w - 2px) / 2; label: "Files"; icon: @image-url("../../../assets/img/emoji-doc.png"); active: root.mode == 0; sep-right: true; clicked => { root.mode = 0; } }
+                                                ModeCell { width: (root.inner-w - 2px) / 2; label: "Folders"; icon: @image-url("../../../assets/img/emoji-folder.png"); active: root.mode == 1; clicked => { root.mode = 1; } }
+                                            }
+                                            HorizontalLayout {
+                                                ModeCell { width: (root.inner-w - 2px) / 2; label: "Create"; icon: @image-url("../../../assets/img/emoji-camera.png"); active: root.mode == 2; sep-top: true; sep-right: true; clicked => { root.mode = 2; } }
+                                                ModeCell { width: (root.inner-w - 2px) / 2; label: "Text"; icon: @image-url("../../../assets/img/emoji-pencil.png"); active: root.mode == 3; sep-top: true; clicked => { root.mode = 3; } }
+                                            }
                                         }
                                     }
+                                    // outside the clip of the cells
+                                    SnowPile { x: 0px; y: 0px; w: parent.width; radius: 16px; place: 2; }
                                 }
                             }
 
@@ -1284,7 +1298,7 @@ export component MainWindow inherits Window {
                                 height: root.voice-state == 4 ? 420px : root.voice-state == 2 || root.voice-state == 3 ? 460px + (root.voice-state == 2 && root.voice-mics.length > 1 ? 39px : 0px) : root.voice-state > 0 ? 380px : root.capture-menu ? 300px : Look.compact ? 150px : 182px;
                                 animate height { duration: 220ms; easing: ease-out; }
                                 border-radius: 22px;
-                                background: self.lit ? #2fffc408 : Palette.glass;
+                                background: self.lit ? Palette.tint.with-alpha(8 / 255) : Palette.glass;
                                 animate background { duration: 200ms; }
                                 // the dashed border cross-fades to the accent (web: 0.2 s on the border colour)
                                 Image {
@@ -1298,6 +1312,7 @@ export component MainWindow inherits Window {
                                     height: parent.height;
                                     image-fit: fill;
                                     source: Palette.light ? @image-url("../../../assets/img/dash-hover-light.png") : @image-url("../../../assets/img/dash-hover.png");
+                                    colorize: Palette.christmas ? Palette.tint : transparent;
                                     opacity: parent.lit ? 1 : 0;
                                     animate opacity { duration: 200ms; easing: ease-out; }
                                 }
@@ -1321,6 +1336,7 @@ export component MainWindow inherits Window {
                                         wrap: word-wrap;
                                     }
                                 }
+                                SnowPile { x: 0px; y: 0px; w: parent.width; radius: 22px; place: 3; }
                                 dz := TouchArea {
                                     mouse-cursor: MouseCursor.pointer;
                                     enabled: !root.capture-menu && root.voice-state == 0;
@@ -1378,7 +1394,7 @@ export component MainWindow inherits Window {
                                                     height: max(self.width, wave.height * b);
                                                     y: (wave.height - self.height) / 2;
                                                     border-radius: self.width / 2;
-                                                    background: root.voice-state == 3 ? #ff4d4d : (self.played ? #2fffc4 : Palette.dim);
+                                                    background: root.voice-state == 3 ? #ff4d4d : (self.played ? Palette.tint : Palette.dim);
                                                     opacity: root.voice-state == 3 ? 0.55 + 0.45 * b : (self.played ? 1 : 0.55);
                                                     animate height { duration: 70ms; }
                                                 }
@@ -1950,9 +1966,9 @@ export component MainWindow inherits Window {
                                 if root.logged-in : Rectangle {
                                     height: 49px;
                                     border-radius: 14px;
-                                    background: #2fffc414;
+                                    background: Palette.tint.with-alpha(20 / 255);
                                     border-width: 1px;
-                                    border-color: #2fffc433;
+                                    border-color: Palette.tint.with-alpha(51 / 255);
                                     HorizontalLayout {
                                         alignment: center;
                                         spacing: 8px;
@@ -2262,7 +2278,7 @@ export component MainWindow inherits Window {
                                     Rectangle {
                                         height: 37px;
                                         border-radius: 12px;
-                                        background: @linear-gradient(135deg, #2fffc414 0%, #b083ff14 100%);
+                                        background: @linear-gradient(135deg, Palette.tint.with-alpha(20 / 255) 0%, #b083ff14 100%);
                                         border-width: 1px;
                                         border-color: Palette.border;
                                         HorizontalLayout {
@@ -2462,9 +2478,10 @@ export component MainWindow inherits Window {
                             }
                             VerticalLayout {
                                 spacing: Look.compact ? 6px : 10px;
-                                for item in root.recent : Rectangle {
+                                for item[index] in root.recent : Rectangle {
                                     height: recent-row.height;
                                     recent-row := RecentRow {
+                                        index: index;
                                         // the files of an open batch are set in
                                         x: item.child ? 18px : 0px;
                                         width: parent.width - self.x;
@@ -2567,9 +2584,9 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     height: offl.preferred-height;
                                     border-radius: 14px;
-                                    background: #2fffc40d;
+                                    background: Palette.tint.with-alpha(13 / 255);
                                     border-width: 1px;
-                                    border-color: #2fffc459;
+                                    border-color: Palette.tint.with-alpha(89 / 255);
                                     offl := VerticalLayout {
                                         padding: 18px;
                                         padding-left: 20px;
@@ -2648,21 +2665,21 @@ export component MainWindow inherits Window {
                                     text: @markdown("**IMPORTANT NOTICE:** You are uploading files to the publicly accessible internet. Anyone with the link can access them. To protect your privacy, never upload sensitive data and set the expiration date as short as possible. Please note that the site administrator has direct access to all stored files for maintenance and moderation purposes. More information about how we handle your data can be found on our [privacy page](https://tvfs.tomasekvalla.cz/privacy).");
                                     default-color: Palette.dim;
                                     default-font-size: 11.84px;
-                                    link-color: #2fffc4;
+                                    link-color: Palette.tint;
                                     link-clicked(url) => { root.open-link(url); }
                                 }
                                 StyledText {
                                     text: @markdown("**CONTENT POLICY:** Please do not upload any content that is illegal, copyrighted (piracy), or violates our terms. Doing so puts the platform at risk. If any illegal content is found, it will be immediately deleted, and the user will likely be warned or restricted. Keep in mind that if law enforcement or legal authorities come knocking on our door, we will not hesitate to use and provide all stored metadata against the responsible person. A good rule of thumb: if you wouldn't want to be publicly confronted or held accountable for a file, it does not belong here.");
                                     default-color: Palette.dim;
                                     default-font-size: 11.84px;
-                                    link-color: #2fffc4;
+                                    link-color: Palette.tint;
                                     link-clicked(url) => { root.open-link(url); }
                                 }
                                 StyledText {
                                     text: @markdown("**DATA COLLECTION NOTICE:** We only collect data that is essential to keep the service functional, stable, and secure. This includes session tokens (so you don't have to log in every time) and your upload history for cross-device syncing. For security reasons, we also automatically log certain metadata for every transaction (including initiated or unfinished uploads). This includes the precise time, expiration date, file details, and network routing information (including your IP address and geographic location data). This data is securely stored for 4 months. It is never shared with third parties, and the site administrator (more details on who that is can be found on the [privacy page](https://tvfs.tomasekvalla.cz/privacy)) does not intentionally inspect it unless a violation occurs. *Note on Cloudflare:* We use Cloudflare to ensure security and connectivity. They automatically process basic network metadata to protect the site from attacks. You can learn more about how they handle data in their [privacy policy](https://www.cloudflare.com/privacypolicy/).");
                                     default-color: Palette.dim;
                                     default-font-size: 11.84px;
-                                    link-color: #2fffc4;
+                                    link-color: Palette.tint;
                                     link-clicked(url) => { root.open-link(url); }
                                 }
                             }
@@ -3312,7 +3329,7 @@ export component MainWindow inherits Window {
                                             }
                                         }
                                         ClampExplain { text: "TVFS links you click anywhere (chat, mail, documents) open right here in naTiVeFS, like the web would, and every other link goes on to your real browser in a split second. Switching it off gives the default back to that browser."; }
-                                        if root.router-status != "" : Text { text: root.router-status; font-size: 11.52px; font-weight: 600; color: #2fffc4; wrap: word-wrap; }
+                                        if root.router-status != "" : Text { text: root.router-status; font-size: 11.52px; font-weight: 600; color: Palette.tint; wrap: word-wrap; }
                                         Text { text: "Browser for other links"; font-size: 13.12px; font-weight: 700; color: Palette.text; }
                                         VerticalLayout {
                                             spacing: 4px;
@@ -3735,6 +3752,10 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    // the snow in front of the cards
+    if Look.snow : Flakes { circles: Look.flakes-near; alpha: 0.76; }
+    if Look.snow : Flakes { circles: Look.flakes-near-bright; alpha: 0.9; }
 
     // ── arranging the cards: the bar (hint, cards to add to the phone feed, Reset, Done) ──
     if root.arranging : Rectangle {
