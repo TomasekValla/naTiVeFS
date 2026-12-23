@@ -163,36 +163,47 @@ pub fn draw(app: &mut App, f: &mut Frame) {
     }
 }
 
-/// Subtle Christmas snowfall over empty background cells (never overwrites text or borders).
+/// Subtle Christmas snowfall over empty background cells (never overwrites text, borders, or spaces inside labels).
 fn draw_snow(app: &App, f: &mut Frame, area: Rect) {
     let (w, h) = (area.width as usize, area.height as usize);
-    if w == 0 || h == 0 {
+    if w < 3 || h < 4 {
         return;
     }
     let count = (w * h / 65).clamp(10, 80);
     let bg = app.theme.bg;
+    let status_y = area.y + logo_kind(area.width, area.height);
+    let foot_y = area.y + area.height - 1;
     let buf = f.buffer_mut();
+    let empty = |b: &ratatui::buffer::Buffer, x: u16, y: u16| {
+        let c = &b[(x, y)];
+        c.symbol() == " " && c.bg == bg
+    };
     for i in 0..count {
         let seed = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0xBF58_476D_1CE4_E5B9);
         let speed = 1 + ((seed >> 8) % 2) as usize;
         let x0 = ((seed >> 16) % w as u64) as usize;
         let y0 = ((seed >> 32) % h as u64) as usize;
         let step = app.frame as usize;
-        let y = (y0 + step * speed / 2) % h;
+        let y = area.y + ((y0 + step * speed / 2) % h) as u16;
+        if y == status_y || y == foot_y {
+            continue;
+        }
         let sway = (((step + i * 3) / 4) % 4) as isize;
         let dx: isize = match sway {
             1 => 1,
             3 => -1,
             _ => 0,
         };
-        let x = ((x0 as isize + dx).rem_euclid(w as isize)) as usize;
+        let x = area.x + ((x0 as isize + dx).rem_euclid(w as isize)) as u16;
         let (glyph, bright) = match i % 3 {
             0 => ("*", true),
             1 => ("·", true),
             _ => (".", false),
         };
-        let cell = &mut buf[(area.x + x as u16, area.y + y as u16)];
-        if cell.symbol() == " " && cell.bg == bg {
+        let left_ok = x == area.x || empty(buf, x - 1, y);
+        let right_ok = x + 1 >= area.x + area.width || empty(buf, x + 1, y);
+        if empty(buf, x, y) && left_ok && right_ok {
+            let cell = &mut buf[(x, y)];
             cell.set_symbol(glyph);
             cell.set_fg(app.theme.snow(bright));
         }
