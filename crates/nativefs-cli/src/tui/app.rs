@@ -444,6 +444,9 @@ impl App {
         if self.marquee_active {
             want(Duration::from_millis(MARQUEE_STEP_MS));
         }
+        if self.theme.christmas {
+            want(Duration::from_millis(220));
+        }
         if let Some((_, at, _)) = &self.toast {
             want((*at + Duration::from_secs(3)).saturating_duration_since(Instant::now()).max(Duration::from_millis(20)));
         }
@@ -455,6 +458,14 @@ impl App {
 
     pub fn on_tick(&mut self) {
         self.frame += 1;
+        let xmas = super::theme::is_christmas();
+        if xmas != self.theme.christmas {
+            self.theme = Theme::with_christmas(self.theme.light, self.truecolor, xmas);
+            self.dirty = true;
+        }
+        if self.theme.christmas {
+            self.dirty = true;
+        }
         if self.screen == Screen::Download {
             self.dl_tick();
             if self.dl.phase == super::dl::DlPhase::Resolving {

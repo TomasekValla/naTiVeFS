@@ -158,6 +158,45 @@ pub fn draw(app: &mut App, f: &mut Frame) {
         let color = if *bad { app.theme.bad } else { app.theme.good };
         f.render_widget(Paragraph::new(format!(" {} ", fit(text, (w as usize).saturating_sub(2)))).alignment(Alignment::Center).style(Style::new().fg(app.theme.bg).bg(color).add_modifier(Modifier::BOLD)), r);
     }
+    if app.theme.christmas {
+        draw_snow(app, f, area);
+    }
+}
+
+/// Subtle Christmas snowfall over empty background cells (never overwrites text or borders).
+fn draw_snow(app: &App, f: &mut Frame, area: Rect) {
+    let (w, h) = (area.width as usize, area.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let count = (w * h / 65).clamp(10, 80);
+    let bg = app.theme.bg;
+    let buf = f.buffer_mut();
+    for i in 0..count {
+        let seed = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0xBF58_476D_1CE4_E5B9);
+        let speed = 1 + ((seed >> 8) % 2) as usize;
+        let x0 = ((seed >> 16) % w as u64) as usize;
+        let y0 = ((seed >> 32) % h as u64) as usize;
+        let step = app.frame as usize;
+        let y = (y0 + step * speed / 2) % h;
+        let sway = (((step + i * 3) / 4) % 4) as isize;
+        let dx: isize = match sway {
+            1 => 1,
+            3 => -1,
+            _ => 0,
+        };
+        let x = ((x0 as isize + dx).rem_euclid(w as isize)) as usize;
+        let (glyph, bright) = match i % 3 {
+            0 => ("*", true),
+            1 => ("·", true),
+            _ => (".", false),
+        };
+        let cell = &mut buf[(area.x + x as u16, area.y + y as u16)];
+        if cell.symbol() == " " && cell.bg == bg {
+            cell.set_symbol(glyph);
+            cell.set_fg(app.theme.snow(bright));
+        }
+    }
 }
 
 fn draw_back(app: &mut App, f: &mut Frame, r: Rect) {

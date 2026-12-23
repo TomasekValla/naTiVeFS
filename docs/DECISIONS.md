@@ -139,3 +139,6 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
 - Snow falls in three depths (behind the cards, landing on the big cards, and in front landing on the elements inside
   them) and settles as a cached texture per element edge. It runs on the animated background's tick, so its frame rate
   setting applies, "Background motion: Off" keeps the snow still on the cards, and a hidden window costs nothing.
+- 1.5.3 brings the same time-limited red-and-violet palette (with orange errors and 256-colour fallback) and subtle
+  background snowfall to the `naTiVeFS-cli` terminal UI, drawing flakes only on empty background cells so text and
+  borders stay untouched.
