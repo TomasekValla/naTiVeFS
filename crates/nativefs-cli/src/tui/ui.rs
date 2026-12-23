@@ -164,7 +164,7 @@ pub fn draw(app: &mut App, f: &mut Frame) {
 }
 
 /// Subtle Christmas snowfall over empty background cells (never overwrites text, borders, or spaces inside labels).
-fn draw_snow(app: &App, f: &mut Frame, area: Rect) {
+pub(super) fn draw_snow(app: &App, f: &mut Frame, area: Rect) {
     let (w, h) = (area.width as usize, area.height as usize);
     if w < 3 || h < 4 {
         return;

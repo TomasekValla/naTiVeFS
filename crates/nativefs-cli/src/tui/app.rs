@@ -431,10 +431,12 @@ impl App {
 
     // ── timing ────────────────────────────────────────────────────────────
 
-    /// How long the loop may sleep; `None` = until something happens (no redraw at rest).
+    /// How long the loop may sleep; `None` = until something happens. At rest it only looks at the date once a minute, so
+    /// the Christmas theme also starts on time before the login (no redraw).
     pub fn next_tick(&self) -> Option<Duration> {
         let mut d: Option<Duration> = None;
         let mut want = |x: Duration| d = Some(d.map_or(x, |o| o.min(x)));
+        want(Duration::from_secs(60));
         if self.screen == Screen::Uploading || self.login.busy || self.recent.loading {
             want(Duration::from_millis(100));
         }

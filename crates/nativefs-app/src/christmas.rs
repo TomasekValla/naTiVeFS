@@ -235,6 +235,8 @@ struct Snow {
     paint: i32,
     light: bool,
     scale: f32,
+    /// Falling flakes are on screen.
+    in_air: bool,
 }
 
 thread_local! {
@@ -243,7 +245,7 @@ thread_local! {
 
 impl Snow {
     fn new(seed: u64, light: bool, scale: f32) -> Self {
-        Self { rng: Rng::new(seed), flakes: Vec::new(), piles: HashMap::new(), ledges: Vec::new(), round: 1, measured: None, paint: 0, light, scale }
+        Self { rng: Rng::new(seed), flakes: Vec::new(), piles: HashMap::new(), ledges: Vec::new(), round: 1, measured: None, paint: 0, light, scale, in_air: false }
     }
 
     fn pile(&mut self, id: i32, w: f32, radius: f32, big: bool) -> &mut Pile {
@@ -377,6 +379,11 @@ pub fn apply(ui: &MainWindow) {
     ui.global::<Look>().set_snow(on);
 }
 
+/// Whether falling flakes are on screen (after a switch of "Background motion" to Off, one more tick takes them away).
+pub fn in_air() -> bool {
+    SNOW.with(|s| s.borrow().as_ref().is_some_and(|s| s.in_air))
+}
+
 /// One frame of the animated background: `dt` seconds passed; `falling`: "Background motion" is not Off.
 pub fn tick(ui: &MainWindow, dt: f32, falling: bool, w: f32, h: f32) {
     let (light, scale) = (ui.global::<Palette>().get_light(), ui.window().scale_factor());
@@ -402,6 +409,7 @@ pub fn tick(ui: &MainWindow, dt: f32, falling: bool, w: f32, h: f32) {
                 paint = Some(s.paint);
             }
         }
+        s.in_air = falling;
         if falling {
             s.step(dt, w, h);
             paths = Some([s.path(true, false), s.path(true, true), s.path(false, false), s.path(false, true)]);
