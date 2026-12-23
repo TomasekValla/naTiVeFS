@@ -174,6 +174,21 @@ fn draw_snow(app: &App, f: &mut Frame, area: Rect) {
     let status_y = area.y + logo_kind(area.width, area.height);
     let foot_y = area.y + area.height - 1;
     let buf = f.buffer_mut();
+    let is_border = |s: &str| matches!(s, "│" | "╭" | "╮" | "╰" | "╯" | "├" | "┤");
+    // for each row, never place snow inside the horizontal span of a bordered panel
+    let mut blocked: Vec<Option<(u16, u16)>> = Vec::with_capacity(h);
+    for row in 0..h as u16 {
+        let y = area.y + row;
+        let (mut lo, mut hi) = (None, None);
+        for col in 0..w as u16 {
+            let x = area.x + col;
+            if is_border(buf[(x, y)].symbol()) {
+                lo.get_or_insert(x);
+                hi = Some(x);
+            }
+        }
+        blocked.push(lo.zip(hi));
+    }
     let empty = |b: &ratatui::buffer::Buffer, x: u16, y: u16| {
         let c = &b[(x, y)];
         c.symbol() == " " && c.bg == bg
@@ -195,6 +210,9 @@ fn draw_snow(app: &App, f: &mut Frame, area: Rect) {
             _ => 0,
         };
         let x = area.x + ((x0 as isize + dx).rem_euclid(w as isize)) as u16;
+        if blocked[(y - area.y) as usize].is_some_and(|(lo, hi)| x >= lo && x <= hi) {
+            continue;
+        }
         let (glyph, bright) = match i % 3 {
             0 => ("*", true),
             1 => ("·", true),

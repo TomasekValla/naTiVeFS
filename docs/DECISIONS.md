@@ -141,4 +141,5 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   setting applies, "Background motion: Off" keeps the snow still on the cards, and a hidden window costs nothing.
 - 1.5.3 brings the same time-limited red-and-violet palette (with orange errors and 256-colour fallback) and subtle
   background snowfall to the `naTiVeFS-cli` terminal UI, drawing flakes only on empty background cells so text and
-  borders stay untouched. 1.5.4 keeps flakes away from single spaces inside labels, the status line and the footer.
+  borders stay untouched. 1.5.4 keeps flakes away from single spaces inside labels, the status line and the footer, and
+  1.5.5 keeps snow outside bordered panels entirely.
