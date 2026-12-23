@@ -175,6 +175,63 @@ pub(super) mod tests {
         }
     }
 
+    /// The theme follows the date also where nothing else ticks (before the login).
+    #[test]
+    fn the_christmas_theme_switches_at_rest() {
+        let (mut app, _rt) = test_app();
+        let now = theme::is_christmas();
+        app.theme = theme::Theme::with_christmas(false, true, false);
+        assert!(app.next_tick().is_some_and(|d| d <= std::time::Duration::from_secs(60)));
+        for wrong in [true, false] {
+            app.theme = theme::Theme::with_christmas(false, true, wrong);
+            app.on_tick();
+            assert_eq!(app.theme.christmas, now);
+        }
+    }
+
+    /// Snow only ever takes empty cells: no text, no gap next to a letter, nothing inside a panel, the status line or
+    /// the footer.
+    #[test]
+    fn snow_stays_off_text_and_panels() {
+        let (mut app, _rt) = test_app();
+        app.user = Some("demo".into());
+        app.status = app::StatusInfo { checked: true, online: true, latency_ms: Some(31), used: "4.20 GB".into(), tier: 1 };
+        app.toast("Copied", false);
+        app.theme = theme::Theme::with_christmas(false, true, true);
+        // the screens are drawn without the snow first
+        app.theme.christmas = false;
+        let mut flakes = 0;
+        for screen in [app::Screen::Login, app::Screen::Menu, app::Screen::Picker, app::Screen::Result, app::Screen::Recent, app::Screen::Settings, app::Screen::SystemPick, app::Screen::Download] {
+            app.screen = screen;
+            for (w, h) in [(20u16, 9u16), (46, 40), (80, 24), (100, 30), (160, 50)] {
+                for frame in 0..40 {
+                    app.frame = frame;
+                    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+                    t.draw(|f| {
+                        ui::draw(&mut app, f);
+                        let before = f.buffer_mut().clone();
+                        let area = f.area();
+                        ui::draw_snow(&app, f, area);
+                        let after = f.buffer_mut();
+                        let empty = |x: u16, y: u16| before[(x, y)].symbol() == " " && before[(x, y)].bg == app.theme.bg;
+                        let border = |x: u16, y: u16| "│╭╮╰╯├┤".contains(before[(x, y)].symbol());
+                        let status_y = (0..h).find(|y| (0..w).any(|x| before[(x, *y)].symbol() == "●")).unwrap();
+                        for y in 0..h {
+                            for x in (0..w).filter(|x| before[(*x, y)] != after[(*x, y)]) {
+                                flakes += 1;
+                                assert!(empty(x, y) && (x == 0 || empty(x - 1, y)) && (x + 1 == w || empty(x + 1, y)), "{w}x{h} at {x},{y}");
+                                assert!(!((0..x).any(|x| border(x, y)) && (x..w).any(|x| border(x, y))), "in a panel: {w}x{h} at {x},{y}");
+                                assert!(y != status_y && y != h - 1, "{w}x{h} at {x},{y}");
+                            }
+                        }
+                    })
+                    .unwrap();
+                }
+            }
+        }
+        assert!(flakes > 0);
+    }
+
     pub(in crate::tui) fn dump(app: &mut App, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| ui::draw(app, f)).unwrap();

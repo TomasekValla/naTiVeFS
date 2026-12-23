@@ -1643,7 +1643,8 @@ fn schedule_backdrop(weak: &Weak<MainWindow>, shared: &Arc<Shared>) {
         }
         let light = ui.global::<Palette>().get_light();
         let stale = a.rendered.is_none_or(|(rw, rh, rl)| (rw - w).abs() >= 1.0 || (rh - h).abs() >= 1.0 || rl != light)
-            || christmas::is_on() != ui.global::<Palette>().get_christmas();
+            || christmas::is_on() != ui.global::<Palette>().get_christmas()
+            || (a.motion == Motion::Off && christmas::in_air());
         let moving = a.motion != Motion::Off && shared.window_visible.load(Ordering::Relaxed);
         if !moving && !stale {
             return;

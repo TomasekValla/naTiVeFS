@@ -20,6 +20,7 @@ Debug builds only:
 | `NATIVEFS_VIEWER_POS=x,y` | The same for viewer windows (they cascade by 28 px). |
 | `NATIVEFS_WINDOW_SIZE=WxH` | Opens the main window at this logical size (desktop layout tests). |
 | `NATIVEFS_DEMO=1` / `0` | Logged-in screen with fake recent files / logged-out screen with fake status chips; no server needed. |
+| `NATIVEFS_CHRISTMAS=1` / `0` | The Christmas theme on / off whatever the date is (also in debug builds of `naTiVeFS-cli`). |
 | `NATIVEFS_PAGE=settings\|check` | Opens that page of the main window. |
 | `NATIVEFS_SCROLL=<px>` | Scrolls the main page (screenshots of its lower parts). |
 | `NATIVEFS_MODE=files\|folders\|create\|text` | Opens that upload mode of the main window. |
