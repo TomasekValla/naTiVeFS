@@ -40,12 +40,12 @@ jobs:
             echo "::notice::$1 pid=$pid cpu ticks (10 ms) in 15 s: $a -> $b; panics: $(grep -c panicked /tmp/$1.log)"
             tail -5 /tmp/$1.log
           }
-          run xmas-dark-fps30 1 false fps30 ""
+          run xmas-dark-fps30 1 false 30 ""
           run xmas-dark-off 1 false off ""
           run xmas-light-off 1 true off ""
           run plain-dark-off 0 false off ""
-          run xmas-hidden-fps30 1 false fps30 "close:12000"
-          run plain-hidden-fps30 0 false fps30 "close:12000"
+          run xmas-hidden-fps30 1 false 30 "close:12000"
+          run plain-hidden-fps30 0 false 30 "close:12000"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with: { name: shots, path: shots }
