@@ -1992,6 +1992,9 @@ fn start_countdown(ui: &MainWindow, shared: &Arc<Shared>) {
     let timer = slint::Timer::default();
     let (weak, shared) = (ui.as_weak(), shared.clone());
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+        if let Some(ui) = weak.upgrade() {
+            christmas::apply_year(&ui);
+        }
         // the Christmas theme starts and ends on time in a window that draws nothing else ("Background motion" Off)
         if let Some(ui) = weak.upgrade().filter(|ui| christmas::is_on() != ui.global::<Palette>().get_christmas()) {
             ui.window().request_redraw();

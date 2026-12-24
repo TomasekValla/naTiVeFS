@@ -238,7 +238,7 @@ fn draw_back(app: &mut App, f: &mut Frame, r: Rect) {
 fn draw_header(app: &mut App, f: &mut Frame, r: Rect) {
     let t = app.theme.clone();
     let t = &t;
-    let version = Line::styled(format!("v{}  ·  TVFS", env!("CARGO_PKG_VERSION")), Style::new().fg(t.dim));
+    let version = Line::styled(format!("v{}  ·  {}", env!("CARGO_PKG_VERSION"), super::theme::wordmark()), Style::new().fg(t.dim));
     if r.height >= 8 {
         // one empty row above, so the logo never touches the terminal's top edge
         let r = Rect::new(r.x, r.y + 1, r.width, r.height - 1);

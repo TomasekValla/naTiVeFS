@@ -144,3 +144,5 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   borders stay untouched. 1.5.4 keeps flakes away from single spaces inside labels, the status line and the footer, and
   1.5.5 keeps snow outside bordered panels entirely. 1.5.6: the terminal UI looks at the date once a minute also before
   the login (without a redraw), and switching "Background motion" to Off never leaves flakes hanging in the air.
+  The theme now stays until 1 January 23:59, and on 1 January the TVFS wordmark (app header, the small label in the
+  terminal UI) is the new year; the web does the same.

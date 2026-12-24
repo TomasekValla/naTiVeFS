@@ -1,5 +1,5 @@
 //! TVFS colours (dark and light) with a 256-colour fallback for terminals without truecolor.
-//! From 24 December 00:00 to 26 December 23:59 (local time), switches to the Christmas red-and-violet palette with
+//! From 24 December 00:00 to 1 January 23:59 (local time), switches to the Christmas red-and-violet palette with
 //! orange errors and subtle background snow.
 
 use std::cell::Cell;
@@ -10,58 +10,67 @@ use ratatui::style::Color;
 type Rgb = (u8, u8, u8);
 
 fn in_christmas_season(month: u32, day: u32) -> bool {
-    month == 12 && (24..=26).contains(&day)
+    (month == 12 && day >= 24) || (month, day) == (1, 1)
 }
 
 #[cfg(windows)]
-fn local_month_day() -> Option<(u32, u32)> {
+fn local_date() -> Option<(i32, u32, u32)> {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut st) };
-    Some((st.wMonth as u32, st.wDay as u32))
+    Some((st.wYear as i32, st.wMonth as u32, st.wDay as u32))
 }
 
 #[cfg(unix)]
-fn local_month_day() -> Option<(u32, u32)> {
+fn local_date() -> Option<(i32, u32, u32)> {
     unsafe {
         let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         if libc::localtime_r(&now, &mut tm).is_null() {
             return None;
         }
-        Some(((tm.tm_mon + 1) as u32, tm.tm_mday as u32))
+        Some((tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32))
     }
 }
 
 #[cfg(not(any(windows, unix)))]
-fn local_month_day() -> Option<(u32, u32)> {
+fn local_date() -> Option<(i32, u32, u32)> {
     None
 }
 
-/// Whether the Christmas theme is on now. The clock is read at most every 20 seconds.
-/// Debug builds: `NATIVEFS_CHRISTMAS=1` / `0` overrides the date.
+/// Whether the Christmas theme is on now.
 pub fn is_christmas() -> bool {
+    now().0
+}
+
+/// The service name in the header: TVFS, on 1 January the new year.
+pub fn wordmark() -> String {
+    now().1.map_or_else(|| "TVFS".into(), |y| y.to_string())
+}
+
+/// Whether the Christmas theme is on, and on 1 January the new year. The clock is read at most every 20 seconds.
+/// Debug builds: `NATIVEFS_CHRISTMAS=1` / `0` / `newyear` overrides the date.
+fn now() -> (bool, Option<i32>) {
     thread_local! {
-        static LAST: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
+        static LAST: Cell<Option<(Instant, (bool, Option<i32>))>> = const { Cell::new(None) };
     }
     LAST.with(|last| {
-        if let Some((at, on)) = last.get() {
+        if let Some((at, v)) = last.get() {
             if at.elapsed() < Duration::from_secs(20) {
-                return on;
+                return v;
             }
         }
-        let on = if cfg!(debug_assertions) {
-            match std::env::var("NATIVEFS_CHRISTMAS").ok().as_deref() {
-                Some("1") => true,
-                Some("0") => false,
-                _ => local_month_day().is_some_and(|(m, d)| in_christmas_season(m, d)),
-            }
-        } else {
-            local_month_day().is_some_and(|(m, d)| in_christmas_season(m, d))
+        let date = local_date();
+        let switch = if cfg!(debug_assertions) { std::env::var("NATIVEFS_CHRISTMAS").ok() } else { None };
+        let v = match switch.as_deref() {
+            Some("1") => (true, None),
+            Some("0") => (false, None),
+            Some("newyear") => (true, date.map(|d| d.0)),
+            _ => date.map_or((false, None), |(y, m, d)| (in_christmas_season(m, d), ((m, d) == (1, 1)).then_some(y))),
         };
-        last.set(Some((Instant::now(), on)));
-        on
+        last.set(Some((Instant::now(), v)));
+        v
     })
 }
 
@@ -265,8 +274,10 @@ mod tests {
         assert!(!in_christmas_season(12, 23));
         assert!(in_christmas_season(12, 24));
         assert!(in_christmas_season(12, 25));
-        assert!(in_christmas_season(12, 26));
-        assert!(!in_christmas_season(12, 27));
+        assert!(in_christmas_season(12, 31));
+        assert!(in_christmas_season(1, 1));
+        assert!(!in_christmas_season(1, 2));
+        assert!(!in_christmas_season(1, 24));
         assert!(!in_christmas_season(11, 25));
     }
 }

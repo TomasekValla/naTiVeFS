@@ -185,7 +185,7 @@ export global Anim {
 
 export global Palette {
     in-out property <bool> light: false;
-    // the Christmas theme (24 to 26 December, `christmas.rs`): red and violet; errors turn orange so they stand out
+    // the Christmas theme (24 December to 1 January, `christmas.rs`): red and violet; errors turn orange so they stand out
     in-out property <bool> christmas: false;
     out property <color> bg: light ? #eef6f5 : #03070a;
     out property <color> glass: light ? #f5f8fc6b : #1c202a61;
@@ -229,6 +229,8 @@ export global Look {
 
     // The snow of the Christmas theme, main window only (`christmas.rs`)
     in property <bool> snow: false;
+    // the wordmark on 1 January: the new year ("" = TVFS)
+    in property <string> new-year;
     // falling flakes in window coordinates: behind the cards and in front of them, two brightness steps each
     in property <string> flakes-far;
     in property <string> flakes-far-bright;
@@ -1174,7 +1176,7 @@ export component ProbeBtn inherits Rectangle {
     background: Palette.brand;
     opacity: root.busy ? 0.5 : 1.0;
     animate opacity { duration: Anim.fast; }
-    drop-shadow-color: root.busy ? #00000000 : #00d9b559;
+    drop-shadow-color: root.busy ? #00000000 : (Palette.christmas ? #e3203f59 : #00d9b559);
     drop-shadow-blur: 20px;
     drop-shadow-offset-y: 10px;
     row := HorizontalLayout {

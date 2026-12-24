@@ -1,5 +1,6 @@
-//! The Christmas theme (24 to 26 December, local time): red and violet colours (`Palette.christmas`, `bg.rs`) and snow
-//! in the main window, the same as on the web (`upload-page/christmas.js`).
+//! The Christmas theme (24 December to 1 January, local time; on 1 January the wordmark is the new year): red and
+//! violet colours (`Palette.christmas`, `bg.rs`) and snow in the main window, the same as on the web
+//! (`upload-page/christmas.js`).
 //!
 //! Flakes fall in three depths: behind the cards, landing on the big cards, and in front, landing on the elements
 //! inside them. The snow that lies on an edge is a small texture per element (`SnowPile` in `ui/common.slint`), drawn
@@ -30,14 +31,23 @@ const MEASURE: Duration = Duration::from_millis(300);
 const FORGET: u32 = 200;
 
 fn in_season(d: NaiveDate) -> bool {
-    d.month() == 12 && (24..=26).contains(&d.day())
+    (d.month() == 12 && d.day() >= 24) || is_new_year(d)
 }
 
-/// Whether the theme is on now. The clock is read at most every 20 seconds.
-/// Debug builds: `NATIVEFS_CHRISTMAS=1` / `0` overrides the date.
+fn is_new_year(d: NaiveDate) -> bool {
+    (d.month(), d.day()) == (1, 1)
+}
+
+/// Whether the theme is on now.
 pub fn is_on() -> bool {
+    now().0
+}
+
+/// Whether the theme is on, and on 1 January the new year. The clock is read at most every 20 seconds.
+/// Debug builds: `NATIVEFS_CHRISTMAS=1` / `0` / `newyear` overrides the date.
+fn now() -> (bool, Option<i32>) {
     thread_local! {
-        static LAST: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
+        static LAST: Cell<Option<(Instant, (bool, Option<i32>))>> = const { Cell::new(None) };
     }
     LAST.with(|last| {
         if let Some((at, on)) = last.get() {
@@ -46,9 +56,13 @@ pub fn is_on() -> bool {
             }
         }
         let on = match crate::debug::var("NATIVEFS_CHRISTMAS").as_deref() {
-            Some("1") => true,
-            Some("0") => false,
-            _ => in_season(chrono::Local::now().date_naive()),
+            Some("1") => (true, None),
+            Some("0") => (false, None),
+            Some("newyear") => (true, Some(chrono::Local::now().year())),
+            _ => {
+                let d = chrono::Local::now().date_naive();
+                (in_season(d), is_new_year(d).then(|| d.year()))
+            }
         };
         last.set(Some((Instant::now(), on)));
         on
@@ -365,8 +379,14 @@ pub fn setup(ui: &MainWindow) {
     });
 }
 
+/// Shows the new year instead of the TVFS wordmark on 1 January.
+pub fn apply_year(ui: &MainWindow) {
+    ui.global::<Look>().set_new_year(now().1.map(|y| y.to_string()).unwrap_or_default().into());
+}
+
 /// Switches the theme on or off with the date.
 pub fn apply(ui: &MainWindow) {
+    apply_year(ui);
     let on = is_on();
     let palette = ui.global::<Palette>();
     if palette.get_christmas() == on {
@@ -439,9 +459,12 @@ mod tests {
         let on = |s: &str| in_season(NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap().date());
         assert!(!on("2026-12-23 23:59:59"));
         assert!(on("2026-12-24 00:00:00"));
-        assert!(on("2026-12-26 23:59:59"));
-        assert!(!on("2026-12-27 00:00:00"));
+        assert!(on("2026-12-31 23:59:59"));
+        assert!(on("2027-01-01 23:59:59"));
+        assert!(!on("2027-01-02 00:00:00"));
         assert!(!on("2026-11-25 12:00:00"));
+        let day = |m, d| is_new_year(NaiveDate::from_ymd_opt(2027, m, d).unwrap());
+        assert!(day(1, 1) && !day(1, 2) && !day(12, 31));
     }
 
     /// A big card with two elements in it, all 400 px wide.

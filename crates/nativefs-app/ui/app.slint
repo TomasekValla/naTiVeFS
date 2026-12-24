@@ -1221,7 +1221,8 @@ export component MainWindow inherits Window {
                                         horizontal-stretch: 1;
                                         Rectangle {
                                             height: 34px;
-                                            Image { x: 0px; y: 0px; width: 268px; height: 34px; source: @image-url("../../../assets/img/logo-text.png"); colorize: root.wordmark; }
+                                            if Look.new-year == "": Image { x: 0px; y: 0px; width: 268px; height: 34px; source: @image-url("../../../assets/img/logo-text.png"); colorize: root.wordmark; }
+                                            if Look.new-year != "": Text { x: 0px; y: (parent.height - self.height) / 2; text: Look.new-year; font-family: "Syne"; font-size: 36px; font-weight: 800; letter-spacing: -1px; color: root.wordmark; }
                                         }
                                         Text {
                                             text: "TOMASEKVALLA FILESTREAM SYSTEM";
