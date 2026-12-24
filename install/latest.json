@@ -1,5 +1,5 @@
 {
-  "version": "1.5.4",
+  "version": "1.5.5",
   "importance": "recommended",
-  "summary": "Adds the automatic Christmas theme (24-26 December) with red and violet colors, orange errors and falling snow in both the app and the CLI."
+  "summary": "Adds the automatic Christmas theme (24-26 December) with red and violet colors, orange errors and falling snow in both the app and the CLI; the CLI snow stays outside bordered panels."
 }
