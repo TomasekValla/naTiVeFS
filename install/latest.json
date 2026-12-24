@@ -1,5 +1,5 @@
 {
-  "version": "1.5.5",
+  "version": "1.5.6",
   "importance": "recommended",
-  "summary": "Adds the automatic Christmas theme (24-26 December) with red and violet colors, orange errors and falling snow in both the app and the CLI; the CLI snow stays outside bordered panels."
+  "summary": "The Christmas theme now stays until 1 January 23:59, and on New Year's Day the TVFS logo shows the new year, in the app and the CLI. Includes small fixes to the snow and colors."
 }
