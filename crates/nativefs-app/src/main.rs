@@ -436,7 +436,7 @@ struct Row {
     plays: i32,
     removed_early: bool,
     keep_max: String,
-    /// The Discord-style link when it is not simply `[name](link)`.
+    /// The styled link when it is not simply `[name](link)`.
     styled: String,
     /// kind 4 (a batch): its files are shown under it.
     open: bool,
@@ -533,7 +533,7 @@ fn to_rows(shared: &Shared) -> Vec<Row> {
             plays: 0,
             removed_early: false,
             keep_max: String::new(),
-            styled: format!("[TVFS Users Only]({})", sh.link),
+            styled: tvfs_core::models::users_only_styled_link(&sh.link),
             open: false,
             child: false,
             children: Vec::new(),

@@ -43,7 +43,7 @@ Everything below was read from that code; items marked **(unverified)** were onl
 - `POST /api/upload` multipart (simple upload, files up to 25 MB in one request; same response as `/complete`).
 - `POST /api/upload/batch/init` `{expirationMinutes}` -> `{batchId}`; every file then passes `batchId` to init/complete;
   `POST /api/upload/batch/complete` `{batchId}` -> `{batchId, link, landingPage?, styledLink?, files:[{id, originalName, link, styledLink?, size}]}`.
-- `GET /api/upload/styled-link/:fileId` -> `{ready, styledLink?, thumbnail?}`; ready a few seconds after `/complete`
+- `GET /api/upload/styled-link/:fileId` -> `{ready, styledLink?, videoPlayerStyledLink?, thumbnail?}`; ready a few seconds after `/complete`
   (`styledLinkPending:true` in the complete response). The web polls it; so does the app.
 - "TVFS Users Only" shares (`protectedShare.js`): `POST /api/protected/upload` (small, multipart) or
   `/api/protected/upload/{init,chunk,complete}` -> `{shareId, link, expiresAt?, files:[{index, relativePath, size, category?, toolLink?}]}`.

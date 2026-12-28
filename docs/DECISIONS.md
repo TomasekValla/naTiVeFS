@@ -146,3 +146,13 @@ The short, public list of why naTiVeFS works the way it does. "Owner" = the proj
   the login (without a redraw), and switching "Background motion" to Off never leaves flakes hanging in the air.
   The theme now stays until 1 January 23:59, and on 1 January the TVFS wordmark (app header, the small label in the
   terminal UI) is the new year; the web does the same.
+
+## Installers without the GitHub API, one styled link per video (1.5.7)
+- The install scripts find the newest release where github.com's own `releases/latest` link leads, then in
+  `install/latest.json`, and ask the GitHub API last: without a login it allows 60 requests an hour per address, which
+  shared addresses (sandboxes, CI) use up, and the install ended with a 403.
+- A video is copied like audio: "Copy Player Link" and "Copy Player Styled", one Markdown link naming the video's
+  details. The two-line "Discord block" is gone (the owner found it unnecessary). With Auto copy on Styled the app
+  waits for that link; before, it copied the plain player link because the details were not ready yet.
+- naTiVeFS-cli gives every styled link the app gives: also of a TVFS Users Only share (`share_styled_link` in JSON) and
+  of a video's player inside a batch (kind `video_player_styled`, before `video_block`).

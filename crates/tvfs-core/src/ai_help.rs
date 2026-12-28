@@ -84,18 +84,19 @@ single-value option (`--expire`, `--confirm`) twice is an error.
 ## Output
 
 Per file: name, `file_id` (`id:` line in text output), size and every link the server returned (direct, styled,
-reader/player pages and their styled variants; a video also gets `video_player`, its player page, and `video_block`,
-two lines to paste into Discord: the player and the direct file, which plays right in the chat). Then `skipped` files, total time and average speed. Keep the id if
-the upload may have to be deleted later (`rm` takes it).
+reader/player pages and their styled variants; a styled link is a Markdown link whose text names the file and its
+details). Then `skipped` files, total time and average speed. Keep the id if the upload may have to be deleted later
+(`rm` takes it).
 
 The ONE link to give to the user is marked `<- send this one (the user's Auto copy setting)` in text output and is
-`send_link` in JSON: for a batch the batch page, for a Users Only share the share page, for a single file the link
+`send_link` in JSON: for a batch the batch page, for a Users Only share its page, for a single file the link
 their "Auto copy" setting picks. Give that one unless they asked for another. When Auto copy is off nothing is
 marked (`send_link` is null): then the direct link is the usual choice. In JSON, each file's `default_link` (and
 `default: true` in its `links`) is the same setting applied to that one file.
 
 A Users Only share (`--users-only`, or the user's setting) prints differently: a header saying it is a TVFS Users
-Only share, its `id:` (the share id, for `--delete`; `share_id` in JSON), the share page and, per file, its name,
+Only share, its `id:` (the share id, for `--delete`; `share_id` in JSON), the share page, its styled link
+(`share_styled_link` in JSON; its text is only "TVFS Users Only", never a file name) and, per file, its name,
 size and, for text, Markdown and audio files, a reader / player page. None of these links is a raw download: each
 opens only for a logged-in TVFS user (a page with a login form for everyone else; `share_login_required: true`
 and per file `login_required: true` in JSON). To get the files on another machine where naTiVeFS is logged in,

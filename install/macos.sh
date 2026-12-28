@@ -246,9 +246,19 @@ next_steps() {
 # ── end of the terminal look ──
 
 [ "$(uname -m)" = arm64 ] || { echo "naTiVeFS: there is only a build for Apple Silicon" >&2; exit 1; }
-# the newest stable release (pre-releases are for testers, like in the app's updater)
-tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
-[ -n "$tag" ] || { echo "naTiVeFS: could not find the newest release" >&2; exit 1; }
+# The newest stable release (pre-releases are for testers, like in the app's updater). First where github.com's own
+# "latest" link leads: the API allows only 60 requests an hour per address without a login, and shared addresses
+# (sandboxes, CI, offices) run into that with a 403. Then the version file in the repository, the API last.
+newest_tag() {
+    t=$(curl -fsS -o /dev/null -w '%{redirect_url}' "https://github.com/$REPO/releases/latest" 2>/dev/null) || t=""
+    case "$t" in */releases/tag/v[0-9]*) printf '%s' "${t##*/}"; return 0 ;; esac
+    t=$(curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install/latest.json" 2>/dev/null \
+        | sed -n 's/.*"version": *"\([0-9][^"]*\)".*/v\1/p' | head -n 1) || t=""
+    if [ -n "$t" ]; then printf '%s' "$t"; return 0; fi
+    curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1
+}
+tag=$(newest_tag)
+[ -n "$tag" ] || { echo "naTiVeFS: could not find the newest release (is github.com reachable from here?)" >&2; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'hdiutil detach "$tmp/mnt" -quiet 2>/dev/null || true; leave' EXIT

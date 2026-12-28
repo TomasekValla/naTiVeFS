@@ -34,6 +34,8 @@ struct ResultState {
     player_styled: Option<String>,
     /// The styled link is still being made on the server; copy it as soon as it arrives.
     pending_auto_styled: bool,
+    /// The same for the styled link of a video's player page.
+    pending_auto_player: bool,
     /// Increases with every new result, so late styled-link polls of an old one are ignored.
     generation: u64,
     base_link_label: String,
@@ -1108,7 +1110,7 @@ fn show_single(ui: &MainWindow, shared: &Arc<Shared>, r: &UploadCompleteResponse
     ui.set_player_link(player.clone().into());
     ui.set_pill_player(pill(3, "Copy Player Link"));
     ui.set_pill_player_styled(if video && pending {
-        // the block carries the video's details: it comes with the styled link
+        // it names the video's details, so it comes with the file's styled link
         PillState { show: true, icon: 5, label: "Processing…".into(), enabled: false }
     } else if r.audio_player_styled_link.is_some() { pill(1, "Copy Player Styled") } else { hidden_pill() });
     ui.set_batch_rows(ModelRc::default());
@@ -1123,6 +1125,7 @@ fn show_single(ui: &MainWindow, shared: &Arc<Shared>, r: &UploadCompleteResponse
         s.result.base_link_label = link_label.into();
         s.result.base_styled_label = styled_label.into();
         s.result.pending_auto_styled = false;
+        s.result.pending_auto_player = false;
         s.result.generation
     });
     if pending {
@@ -1137,7 +1140,11 @@ fn show_single(ui: &MainWindow, shared: &Arc<Shared>, r: &UploadCompleteResponse
     let tool_styled = r.tool_styled_link().map(str::to_owned);
     if cfg.auto_copy_prefer_tool {
         if let Some(plain) = tool_plain {
-            let text = if cfg.auto_copy == AutoCopy::Normal { plain.clone() } else { tool_styled.unwrap_or(plain) };
+            if cfg.auto_copy == AutoCopy::Styled && video && r.waits_for_styled() {
+                with_state(|s| s.result.pending_auto_player = true);
+                return;
+            }
+            let text = if cfg.auto_copy == AutoCopy::Normal { plain } else { tool_styled.unwrap_or(plain) };
             copy_to_clipboard(&text);
             return;
         }
@@ -1166,9 +1173,9 @@ fn poll_styled(ui: &MainWindow, shared: &Arc<Shared>, file_id: String, generatio
             if let Ok(st) = shared.client.styled_link(&file_id).await {
                 if st.ready {
                     if let Some(link) = st.styled_link {
-                        let block = st.video_player_styled_link;
+                        let player = st.video_player_styled_link;
                         on_ui(&weak, move |ui| {
-                            video_block_ready(ui, block, generation);
+                            player_styled_ready(ui, player, generation);
                             styled_ready(ui, Some(link), generation);
                         });
                         return;
@@ -1177,23 +1184,27 @@ fn poll_styled(ui: &MainWindow, shared: &Arc<Shared>, file_id: String, generatio
             }
         }
         on_ui(&weak, move |ui| {
-            video_block_ready(ui, None, generation);
+            player_styled_ready(ui, None, generation);
             styled_ready(ui, None, generation);
         });
     });
 }
 
-/// The chat block of a video (player link + direct link), or its button away when there is none.
-fn video_block_ready(ui: &MainWindow, block: Option<String>, generation: u64) {
-    let is_video = with_state(|s| {
+/// The styled link of a video's player page arrived; without one its button goes away and Auto copy takes the plain link.
+fn player_styled_ready(ui: &MainWindow, link: Option<String>, generation: u64) {
+    let video = with_state(|s| {
         let video = s.result.generation == generation && !s.result.player.is_empty() && s.result.player_styled.is_none();
-        if video {
-            s.result.player_styled = block.clone();
-        }
-        video
+        video.then(|| {
+            s.result.player_styled = link.clone();
+            (std::mem::take(&mut s.result.pending_auto_player), s.result.player.clone())
+        })
     });
-    if is_video {
-        ui.set_pill_player_styled(if block.is_some() { pill(1, "Copy Discord Block") } else { hidden_pill() });
+    let Some((pending_copy, plain)) = video else { return };
+    ui.set_pill_player_styled(if link.is_some() { pill(1, "Copy Player Styled") } else { hidden_pill() });
+    if pending_copy {
+        let which = if link.is_some() { 5 } else { 4 };
+        copy_to_clipboard(&link.unwrap_or(plain));
+        flash_pill(ui, which, "Auto-copied");
     }
 }
 
@@ -1276,8 +1287,7 @@ fn show_protected(ui: &MainWindow, shared: &Arc<Shared>, share: &ProtectedShareR
         Some(t) if prefer_tool => t,
         _ => share.link.clone(),
     };
-    // says nothing about the files: whoever may open the link sees the names there
-    let styled = format!("[TVFS Users Only]({link})");
+    let styled = tvfs_core::models::users_only_styled_link(&link);
     ui.set_result_title("Shared (TVFS Users Only)".into());
     ui.set_result_link(link.clone().into());
     ui.set_pill_link(pill(0, "Copy Link"));

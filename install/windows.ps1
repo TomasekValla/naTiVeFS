@@ -373,17 +373,33 @@ function Save-NfFile([string]$url, [string]$file) {
 # ── end of the terminal look ──
 
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
-# the newest stable release (pre-releases are for testers, like in the app's updater)
-$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
-$name = if ($variant) { "naTiVeFS-windows-$arch-$variant.zip" } else { "naTiVeFS-windows-$arch-setup.exe" }
-$asset = $release.assets | Where-Object name -eq $name
-if (-not $asset) {
-    if ($variant) { throw "$($release.tag_name) has no $name (the headless builds come with 1.4 and later). Nothing was installed." }
-    throw "No $name in $($release.tag_name)"
+# The newest stable release (pre-releases are for testers, like in the app's updater). First where github.com's own
+# "latest" link leads: the API allows only 60 requests an hour per address without a login, and shared addresses
+# (sandboxes, CI, offices) run into that with a 403. Then the version file in the repository, the API last.
+function Get-NfNewestTag {
+    try {
+        $request = [Net.WebRequest]::Create("https://github.com/$repo/releases/latest")
+        $request.UserAgent = "naTiVeFS-install"
+        $request.Timeout = 30000
+        $request.AllowAutoRedirect = $false
+        $response = $request.GetResponse()
+        $to = $response.Headers["Location"]
+        $response.Close()
+        if ($to -match '/releases/tag/(v[0-9][^/?#]*)$') { return $Matches[1] }
+    } catch { }
+    try {
+        $latest = Invoke-RestMethod "https://raw.githubusercontent.com/$repo/main/install/latest.json" -UseBasicParsing
+        if ($latest.version -match '^[0-9]') { return "v$($latest.version)" }
+    } catch { }
+    return (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing).tag_name
 }
+$tag = Get-NfNewestTag
+if (-not $tag) { throw "Could not find the newest release (is github.com reachable from here?)" }
+$name = if ($variant) { "naTiVeFS-windows-$arch-$variant.zip" } else { "naTiVeFS-windows-$arch-setup.exe" }
+$url = "https://github.com/$repo/releases/download/$tag/$name"
 
 $nfWhat = if ($variant -like "*mini*") { "headless mini" } elseif ($variant) { "headless" } else { "the app" }
-Show-NfHeader "Installing $($release.tag_name) $nfDot $nfWhat $nfDot Windows $arch"
+Show-NfHeader "Installing $tag $nfDot $nfWhat $nfDot Windows $arch"
 $dir = Join-Path ([IO.Path]::GetTempPath()) "nativefs-install-$PID"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $nfProgress = $ProgressPreference
@@ -391,11 +407,17 @@ try {
     # PowerShell's own progress bar (Expand-Archive) would repaint the window without its colours
     $ProgressPreference = "SilentlyContinue"
     $setup = Join-Path $dir $name
-    if (-not $nfFancy) { Write-Host "Downloading naTiVeFS $($release.tag_name)" }
-    Save-NfFile $asset.browser_download_url $setup
+    if (-not $nfFancy) { Write-Host "Downloading naTiVeFS $tag" }
+    try {
+        Save-NfFile $url $setup
+    } catch {
+        if ("$_" -notmatch "404") { throw }
+        if ($variant) { throw "$tag has no $name (the headless builds come with 1.4 and later). Nothing was installed." }
+        throw "No $name in $tag"
+    }
     # every release is signed: a missing signature is suspicious, not a missing tool, so it stops the install
     try {
-        Invoke-WebRequest "$($asset.browser_download_url).minisig" -OutFile "$setup.minisig" -UseBasicParsing
+        Invoke-WebRequest "$url.minisig" -OutFile "$setup.minisig" -UseBasicParsing
     } catch {
         Write-Host "The signature file could not be downloaded, so this download cannot be trusted. Nothing was installed." -ForegroundColor Red
         Write-Host "Try again later, or get it from https://github.com/$repo/releases and verify the .minisig yourself." -ForegroundColor Red
@@ -439,7 +461,7 @@ try {
     if ($nfFancy) { Write-Host "  $nfLink$nfDot$nfOff ${nfDim}Installing...$nfOff" -NoNewline }
     Start-Process $setup -ArgumentList "/S" -Wait
     if ($nfFancy) { Write-Host "`r$nfEsc[K" -NoNewline }
-    Write-NfStep "naTiVeFS $($release.tag_name) is installed" "find it in the Start menu" "naTiVeFS $($release.tag_name) is installed. Find it in the Start menu."
+    Write-NfStep "naTiVeFS $tag is installed" "find it in the Start menu" "naTiVeFS $tag is installed. Find it in the Start menu."
 } finally {
     $ProgressPreference = $nfProgress
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue

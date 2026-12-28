@@ -75,7 +75,7 @@ pub fn collect(r: &UploadCompleteResponse, p: Prefs) -> Vec<LinkItem> {
         ("player", "Player", r.audio_player_link.as_deref()),
         ("player_styled", "Player (styled)", r.audio_player_styled_link.as_deref()),
         ("video_player", "Video player", r.video_player_link.as_deref()),
-        ("video_block", "Discord block", r.video_player_styled_link.as_deref()),
+        ("video_player_styled", "Video player (styled)", r.video_player_styled_link.as_deref()),
     ];
     v.retain(|(_, _, u)| u.is_some_and(|u| !u.is_empty()));
     let def = default_url(r, p);
@@ -159,6 +159,20 @@ impl Finished {
         out
     }
 
+    /// The link of a TVFS Users Only share the app would copy: the page of its only file when there is one and tool
+    /// pages are preferred, else the share page.
+    pub fn share_main(&self, p: Prefs) -> Option<&str> {
+        let share = self.share_link.as_deref()?;
+        match self.files.as_slice() {
+            [f] if p.prefer_tool => Some(f.tool_page.as_deref().unwrap_or(share)),
+            _ => Some(share),
+        }
+    }
+
+    pub fn share_styled(&self, p: Prefs) -> Option<String> {
+        self.share_main(p).map(users_only_styled_link)
+    }
+
     pub fn ok_bytes(&self) -> u64 {
         self.files.iter().filter_map(|f| f.result.as_ref().ok()).map(|r| r.size).sum()
     }
@@ -201,7 +215,7 @@ pub async fn resolve_pending(client: &Client, fin: &mut Finished) {
     let mut jobs = Vec::new();
     for (i, f) in fin.files.iter().enumerate() {
         if let Ok(r) = &f.result {
-            if r.styled_link_pending && r.styled_link.is_none() && !r.file_id.is_empty() {
+            if r.waits_for_styled() {
                 let (c, id) = (client.clone(), r.file_id.clone());
                 jobs.push((i, tokio::spawn(async move { poll_styled(&c, &id).await })));
             }
@@ -270,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn a_video_gives_its_player_and_the_chat_block() {
+    fn a_video_gives_its_player_and_the_styled_player() {
         // the server's answer right after the upload, then what the poll adds
         let mut r: UploadCompleteResponse = serde_json::from_str(
             r#"{"link":"https://x/files/video/a.mp4","type":"video","fileId":"id1","styledLinkPending":true,
@@ -280,13 +294,36 @@ mod tests {
         assert_eq!(default_url(&r, prefs(AutoCopy::Normal)).as_deref(), Some("https://x/files/players/a_player.html"));
         assert!(default_waits_for_styled(&r, prefs(AutoCopy::Styled)));
         assert!(!default_waits_for_styled(&r, prefs(AutoCopy::Normal)));
-        let block = "[a.mp4 - TVFS Video Player](https://x/files/players/a_player.html)\n[TVFS Direct](https://x/files/video/a.mp4)";
-        let st = serde_json::json!({ "ready": true, "styledLink": "[a.mp4](https://x/files/video/a.mp4)", "videoPlayerStyledLink": block });
+        let player = "[a.mp4 - TVFS Video Player](https://x/files/players/a_player.html)";
+        let st = serde_json::json!({ "ready": true, "styledLink": "[a.mp4](https://x/files/video/a.mp4)", "videoPlayerStyledLink": player });
         apply_styled(&mut r, serde_json::from_value(st).unwrap());
         assert!(!default_waits_for_styled(&r, prefs(AutoCopy::Styled)));
-        assert_eq!(default_url(&r, prefs(AutoCopy::Styled)).as_deref(), Some(block));
+        assert_eq!(default_url(&r, prefs(AutoCopy::Styled)).as_deref(), Some(player));
         let kinds: Vec<_> = collect(&r, prefs(AutoCopy::Styled)).iter().map(|i| i.kind).collect();
-        assert_eq!(kinds, ["direct", "styled", "video_player", "video_block"]);
+        assert_eq!(kinds, ["direct", "styled", "video_player", "video_player_styled"]);
+    }
+
+    #[test]
+    fn a_video_in_a_batch_still_waits_for_its_styled_player() {
+        // the batch answer brings the styled file link at once, the player's one only the poll knows
+        let mut r = UploadCompleteResponse { file_id: "id1".into(), styled_link_pending: true, video_player_link: Some("https://x/p".into()), ..resp() };
+        assert!(r.waits_for_styled());
+        r.video_player_styled_link = Some("[a](https://x/p)".into());
+        assert!(!r.waits_for_styled());
+        assert!(!UploadCompleteResponse { video_player_link: None, video_player_styled_link: None, ..r }.waits_for_styled());
+    }
+
+    #[test]
+    fn a_share_of_one_file_prefers_its_page_like_the_app() {
+        let mut f = FileOut::new("a.md", Ok(resp()));
+        f.tool_page = Some("https://x/tools/s_0_view.html".into());
+        let mut fin = Finished { files: vec![f], share_link: Some("https://x/pages/s.html".into()), ..Default::default() };
+        let p = prefs(AutoCopy::Styled);
+        assert_eq!(fin.share_styled(p).as_deref(), Some("[TVFS Users Only](https://x/tools/s_0_view.html)"));
+        assert_eq!(fin.share_main(Prefs { prefer_tool: false, ..p }), Some("https://x/pages/s.html"));
+        fin.files.push(FileOut::new("b.zip", Ok(resp())));
+        assert_eq!(fin.share_styled(p).as_deref(), Some("[TVFS Users Only](https://x/pages/s.html)"));
+        assert_eq!(Finished::default().share_styled(p), None);
     }
 
     #[test]

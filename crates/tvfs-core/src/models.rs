@@ -328,7 +328,7 @@ pub struct UploadCompleteResponse {
     pub audio_player_styled_link: Option<String>,
     #[serde(default)]
     pub video_player_link: Option<String>,
-    /// The chat block of a video (player link + `TVFS Direct`): arrives with the styled link, not with the upload.
+    /// Names the video's details (resolution, codec, length): arrives with the styled link, not with the upload.
     #[serde(default)]
     pub video_player_styled_link: Option<String>,
     #[serde(default)]
@@ -354,6 +354,18 @@ impl UploadCompleteResponse {
             .or(self.audio_player_styled_link.as_deref())
             .or(self.video_player_styled_link.as_deref())
     }
+
+    /// The server is still making a styled link of this file (the file's own, or the one of its video player).
+    pub fn waits_for_styled(&self) -> bool {
+        self.styled_link_pending
+            && !self.file_id.is_empty()
+            && (self.styled_link.is_none() || (self.video_player_link.is_some() && self.video_player_styled_link.is_none()))
+    }
+}
+
+/// The styled link of a TVFS Users Only share. It says nothing about the files: whoever may open it sees the names there.
+pub fn users_only_styled_link(link: &str) -> String {
+    format!("[TVFS Users Only]({link})")
 }
 
 /// `GET /api/upload/styled-link/:fileId`

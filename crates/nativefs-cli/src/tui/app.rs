@@ -1110,7 +1110,7 @@ impl App {
         let mut waits = None;
         for f in &self.result.fin.files {
             if let Ok(r) = &f.result {
-                if r.styled_link_pending && r.styled_link.is_none() && !r.file_id.is_empty() {
+                if r.waits_for_styled() {
                     let (client, tx, id) = (self.client.clone(), self.tx.clone(), r.file_id.clone());
                     if links::default_waits_for_styled(r, prefs) && self.result.fin.files.len() == 1 {
                         waits = Some(id.clone());
@@ -1163,7 +1163,13 @@ impl App {
             }
         }
         if let Some(s) = &fin.share_link {
-            rows.push(ResultRow { file: None, label: "Share link (TVFS users only)", url: s.clone(), default: prefs.auto != AutoCopy::Off, header: Some("TVFS Users Only share".into()) });
+            let main = fin.share_main(prefs).unwrap_or(s);
+            let plain = prefs.auto == AutoCopy::Normal;
+            rows.push(ResultRow { file: None, label: "Share link (TVFS users only)", url: s.clone(), default: plain && main == s, header: Some("TVFS Users Only share".into()) });
+            if main != s {
+                rows.push(ResultRow { file: None, label: "Reader / player page", url: main.to_owned(), default: plain, header: None });
+            }
+            rows.push(ResultRow { file: None, label: "Share link (styled)", url: tvfs_core::models::users_only_styled_link(main), default: prefs.auto == AutoCopy::Styled, header: None });
         }
         for (i, f) in fin.files.iter().enumerate() {
             match &f.result {

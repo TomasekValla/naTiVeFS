@@ -385,7 +385,7 @@ pub fn skipped_text(skipped: &[Skipped]) -> String {
 }
 
 /// After the one link to give to the user (text output). It is the link the user's "Auto copy" setting picks: for a
-/// batch its page, for a share the share page, else the file's preferred link. None when Auto copy is off.
+/// batch its page, for a share the share page (or the page of its only file), else the file's preferred link. None when Auto copy is off.
 pub const SEND_MARK: &str = "  <- send this one (the user's Auto copy setting)";
 
 /// The one link to give to the user (see `SEND_MARK`).
@@ -393,8 +393,8 @@ pub fn send_link(fin: &Finished, prefs: Prefs) -> Option<String> {
     if prefs.auto == AutoCopy::Off {
         return None;
     }
-    if let Some(s) = &fin.share_link {
-        return Some(s.clone());
+    if let Some(s) = fin.share_main(prefs) {
+        return if prefs.auto == AutoCopy::Styled { fin.share_styled(prefs) } else { Some(s.to_owned()) };
     }
     if let Some(b) = &fin.batch_link {
         return Some(if prefs.auto == AutoCopy::Styled { fin.batch_styled.clone().unwrap_or_else(|| b.clone()) } else { b.clone() });
@@ -419,6 +419,9 @@ pub fn render_text(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
             out.push_str(&format!("  id: {id}  (for rm)\n"));
         }
         out.push_str(&format!("  Share page (requires a TVFS login): {s}{}\n", mark(s)));
+        if let Some(st) = fin.share_styled(prefs) {
+            out.push_str(&format!("  Styled link (requires a TVFS login): {st}{}\n", mark(&st)));
+        }
         out.push_str(&format!("  To download it where naTiVeFS is logged in: naTiVeFS-cli get {s}\n"));
         out.push_str("Files in the share:\n");
         for f in &fin.files {
@@ -426,7 +429,7 @@ pub fn render_text(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
                 Ok(r) => {
                     out.push_str(&format!("  {} ({})\n", f.name, fmt_bytes(r.size)));
                     if let Some(t) = &f.tool_page {
-                        out.push_str(&format!("    Reader / player page (requires a TVFS login): {t}\n"));
+                        out.push_str(&format!("    Reader / player page (requires a TVFS login): {t}{}\n", mark(t)));
                     }
                 }
                 Err(e) => out.push_str(&format!("  {} FAILED: {e}\n", f.name)),
@@ -486,6 +489,7 @@ pub fn render_json(fin: &Finished, prefs: Prefs, elapsed: f64, avg: f64, skipped
         "batch_link": fin.batch_link,
         "batch_styled_link": fin.batch_styled,
         "share_link": fin.share_link,
+        "share_styled_link": fin.share_styled(prefs),
         "share_id": fin.share_id,
         "share_login_required": share,
         "error": fin.failed,
@@ -586,6 +590,12 @@ mod tests {
         assert_eq!(v["files"][0]["links"], serde_json::json!([]));
         assert_eq!(v["files"][0]["login_required"], true);
         assert_eq!(v["send_link"], "https://x/files/protected/pages/sh1.html");
+        let styled = "[TVFS Users Only](https://x/files/protected/pages/sh1.html)";
+        assert_eq!(v["share_styled_link"], styled);
+        let p = Prefs { auto: AutoCopy::Styled, ..p };
+        assert_eq!(render_json(&f, p, 1.0, 1.0, &[])["send_link"], styled);
+        let t = render_text(&f, p, 1.0, 1.0, &[]);
+        assert!(t.contains(&format!("{styled}{SEND_MARK}\n")) && t.matches(SEND_MARK).count() == 1, "{t}");
     }
 
     #[test]
