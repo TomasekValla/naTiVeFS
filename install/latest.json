@@ -1,5 +1,5 @@
 {
-  "version": "1.5.6",
+  "version": "1.5.7",
   "importance": "recommended",
-  "summary": "The Christmas theme now stays until 1 January 23:59, and on New Year's Day the TVFS logo shows the new year, in the app and the CLI. Includes small fixes to the snow and colors."
+  "summary": "Videos now copy as one styled player link, naTiVeFS-cli gives styled links for Users Only shares and videos in a batch, and the installers no longer fail with a 403 on shared networks."
 }
